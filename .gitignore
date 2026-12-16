@@ -1,0 +1,21 @@
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Dépendances
+node_modules/
+vendor/
+.venv/
+__pycache__/
+
+# Builds et logs
+dist/
+build/
+*.log
+
+# IDE et système
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
