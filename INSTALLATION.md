@@ -16,6 +16,8 @@ GitHub Pages affiche le site, mais ne peut pas garder de données. Les programme
 2. Colle tout le contenu de `supabase.sql`, puis clique sur **Run**. Si Supabase demande une confirmation, accepte : le script remplace seulement ses propres règles et n'efface aucune donnée.
 3. Le résultat doit être un succès, sans message d'erreur en rouge. En cas d'erreur, copie le message et ne passe pas à la suite.
 
+Si tu avais déjà exécuté une version précédente de `supabase.sql`, recommence cette étape avec la nouvelle : elle ajoute ce qui manque et garde tes données.
+
 ## 3. Créer les deux comptes
 
 1. Dans **Authentication > Users**, clique sur **Add user > Create new user**.
@@ -54,5 +56,5 @@ Si l'application avertit que les inscriptions sont encore ouvertes, reviens à l
 
 ## Limites de l'offre gratuite (vérifiées en décembre 2026)
 
-- 1 Go de fichiers en tout et 50 Mo par vidéo. Une minute filmée dans BasketPerf pèse environ 17 Mo. L'entraîneur peut supprimer les anciennes vidéos dans **Compte** : les résultats restent.
+- 1 Go de fichiers en tout et 50 Mo par vidéo. Une minute filmée dans BasketPerf pèse environ 17 Mo. L'entraîneur peut supprimer les anciennes vidéos dans **Compte** : les résultats restent. Les vidéos de démonstration comptent aussi dans cette place, pas les liens YouTube.
 - Le projet est mis en pause après une semaine sans utilisation. Il se relance depuis le tableau de bord Supabase.

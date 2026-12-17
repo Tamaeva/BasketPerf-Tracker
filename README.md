@@ -2,8 +2,8 @@
 
 Programme d'entraînement de basket partagé entre un entraîneur et un joueur, sur le web et en application Android.
 
-- **Entraîneur** : crée les programmes et les exercices (paniers, dribbles, autres), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
-- **Joueur** : voit ce qu'il a à faire dans la journée, compte ses paniers, envoie ses vidéos.
+- **Entraîneur** : crée les programmes et les exercices (paniers, dribbles, autres), ajoute si besoin une démonstration (vidéo ou lien YouTube), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
+- **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, compte ses paniers, envoie ses vidéos.
 - **Les deux** : assiduité, précision, carte de tir, volume et suivi par exercice.
 
 Un exercice est fait quand la quantité demandée est atteinte et, si elle est obligatoire, quand la vidéo est envoyée.
