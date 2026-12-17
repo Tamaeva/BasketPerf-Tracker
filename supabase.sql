@@ -29,7 +29,7 @@ create table if not exists public.exercises (
   position       integer not null default 0,
   name           text not null check (char_length(name) between 1 and 80),
   type           text not null check (type in ('panier', 'dribble', 'autre')),
-  -- panier  : {"x":0.5,"y":0.4,"shots":50}
+  -- panier  : {"x":0.5,"y":0.4,"shots":50} ; shots vide = autant de lancers que le joueur veut
   -- dribble : {"distance":"...","sequence":["G","D"],"out":4,"back":4}
   -- autre   : {"label":"Footing","amount":20,"unit":"min"} ; amount vide = case à cocher
   details        jsonb not null default '{}',
@@ -128,7 +128,9 @@ begin
   select * into ex from public.exercises where id = new.exercise_id;
   d := ex.details;
   reached := case ex.type
-    when 'panier' then new.attempts > 0 and new.attempts >= coalesce((d->>'shots')::int, 1)
+    -- nombre imposé : l'application bloque au-delà. Sans nombre, le joueur indique qu'il a fini.
+    when 'panier' then new.attempts > 0 and case when (d->>'shots') is null then new.checked
+                                                 else new.attempts >= (d->>'shots')::int end
     when 'dribble' then new.reps_out >= coalesce((d->>'out')::int, 0)
                     and new.reps_back >= coalesce((d->>'back')::int, 0)
     else case when (d->>'amount') is null then new.checked

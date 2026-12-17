@@ -232,25 +232,26 @@ const missing = text => [el('section', { className: 'empty' }, el('h2', { textCo
 /* ---------- liste du jour ---------- */
 function target(ex) {
   const d = ex.details;
-  if (ex.type === 'panier') return plural(d.shots, 'lancer');
+  if (ex.type === 'panier') return d.shots ? plural(d.shots, 'lancer') : 'Lancers libres';
   if (ex.type === 'dribble') return `${d.out} aller, ${d.back} retour`;
   return d.amount == null ? 'À cocher' : `${nf1.format(d.amount)} ${d.unit}`;
 }
 function progress(ex, entry) {
   const d = ex.details, e = entry || EMPTY.entries;
+  if (ex.type === 'panier' && !d.shots) return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, nombre libre` : 'lancers libres', part: e.attempts && e.checked ? 1 : 0, started: e.attempts > 0, free: true };
   if (ex.type === 'panier') return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, ${d.shots} demandé${d.shots >= 2 ? 's' : ''}` : plural(d.shots, 'lancer') + ' à faire', part: e.attempts / d.shots };
   if (ex.type === 'dribble') return { text: `${e.reps_out} sur ${d.out} aller, ${e.reps_back} sur ${d.back} retour`, part: (Math.min(e.reps_out, d.out) + Math.min(e.reps_back, d.back)) / (d.out + d.back) };
   if (d.amount == null) return { text: e.checked ? 'coché' : 'à cocher', part: e.checked ? 1 : 0 };
   return { text: `${nf1.format(e.amount)} sur ${nf1.format(d.amount)} ${d.unit}`, part: e.amount / d.amount };
 }
 function goalText(ex) {
-  const parts = [ex.goal_pct && `${pct(ex.goal_pct)} de réussite, soit ${plural(Math.ceil(ex.details.shots * ex.goal_pct / 100), 'panier')}`, ex.goal_text].filter(Boolean).join(' ; ');
+  const parts = [ex.goal_pct && `${pct(ex.goal_pct)} de réussite` + (ex.details.shots ? `, soit ${plural(Math.ceil(ex.details.shots * ex.goal_pct / 100), 'panier')}` : ''), ex.goal_text].filter(Boolean).join(' ; ');
   return parts && parts + (ex.goal_deadline ? `, avant le ${shortDate(ex.goal_deadline)}` : '');
 }
 function statusText(ex, entry) {
   if (entry?.done) return 'Fait';
-  const { part } = progress(ex, entry);
-  return part >= 1 && ex.video_required ? 'Vidéo à ajouter' : part > 0 || entry?.video_at ? 'En cours' : 'À faire';
+  const { part, started } = progress(ex, entry);
+  return part >= 1 && ex.video_required ? 'Vidéo à ajouter' : part > 0 || started || entry?.video_at ? 'En cours' : 'À faire';
 }
 const seen = () => store.get('bp-seen') || [];
 
@@ -263,7 +264,7 @@ function exerciseCard(ex, entry, day) {
     el('span', { className: 'tick', 'aria-hidden': 'true', textContent: entry?.done ? '✓' : '' }),
     el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${p.text}` }),
       goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) }),
-      el('span', { className: 'meter' }, bar)),
+      !p.free && el('span', { className: 'meter' }, bar)),
     el('span', { className: 'state' }, statusText(ex, entry), (ex.demo_path || ex.demo_youtube) && el('small', { textContent: 'Démonstration' }), ex.video_required && !entry?.video_at && el('small', { textContent: 'Vidéo obligatoire' }),
       entry?.video_path && el('small', { textContent: 'Vidéo ajoutée' }),
       news > 0 && el('small', { className: unseen ? 'new' : '', textContent: unseen ? 'Nouveau commentaire' : plural(news, 'commentaire') }))));
@@ -366,10 +367,15 @@ function counterPanel(ex, day, onChange) {
   if (ex.type === 'panier') {
     const key = keyOf(ex, day), big = el('p', { className: 'big', 'aria-live': 'polite' }), small = el('p', { className: 'muted' }), bar = el('i');
     if (!undoLog.has(key)) undoLog.set(key, []);
+    const hit = button('Réussi', () => add(1, 1), 'primary'), miss = button('Raté', () => add(0, 1));
+    const finished = el('input', { type: 'checkbox', onchange: e => set({ checked: e.target.checked }) });
     const past = undoLog.get(key), undo = button('Annuler le dernier', () => set(past.pop()));
     const change = (made, attempts) => {
       if (made > attempts) return toast('Il y a plus de paniers réussis que de lancers.');
       const now = value();
+      // nombre fixé par l'entraîneur : jamais au-delà (un ancien résultat plus grand peut seulement baisser)
+      if (d.shots && attempts > d.shots && attempts >= now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : ton entraîneur a fixé ${plural(d.shots, 'lancer')}.`
+        : `Ton entraîneur a fixé ${plural(d.shots, 'lancer')} : il t'en reste ${d.shots - now.attempts}.`);
       past.push({ made: now.made, attempts: now.attempts });
       set({ made: clamp(made), attempts: clamp(attempts) });
       return true;
@@ -378,9 +384,11 @@ function counterPanel(ex, day, onChange) {
     painters.push(() => {
       const e = value();
       big.replaceChildren(el('b', { textContent: e.made }), ` réussi${e.made >= 2 ? 's' : ''} sur ${plural(e.attempts, 'lancer')}`);
-      small.textContent = (e.attempts ? pct(ratio(e.made, e.attempts)) + ' de réussite. ' : '') + (e.attempts >= d.shots ? 'Tous les lancers demandés sont faits.' : `Encore ${plural(d.shots - e.attempts, 'lancer')} à faire.`);
-      bar.style.width = Math.min(1, e.attempts / d.shots) * 100 + '%';
+      small.textContent = (e.attempts ? pct(ratio(e.made, e.attempts)) + ' de réussite. ' : '') + (!d.shots ? 'Tire autant que tu veux.' : e.attempts >= d.shots ? 'Tous les lancers demandés sont faits.' : `Encore ${plural(d.shots - e.attempts, 'lancer')} à faire.`);
+      if (d.shots) bar.style.width = Math.min(1, e.attempts / d.shots) * 100 + '%';
+      hit.disabled = miss.disabled = Boolean(d.shots) && e.attempts >= d.shots;
       undo.disabled = !past.length;
+      finished.checked = e.checked; finished.disabled = !e.attempts;
     });
     const whole = input => Math.round(Number(input.value)) || 0;
     const made = numberInput('made'), attempts = numberInput('attempts'), fixMade = numberInput('fixMade'), fixAttempts = numberInput('fixAttempts');
@@ -388,14 +396,15 @@ function counterPanel(ex, day, onChange) {
       el('form', { className: 'serie', onsubmit: e => { e.preventDefault(); if (change(whole(fixMade), whole(fixAttempts))) fix.open = false; } },
         field('Réussis', fixMade), field('Lancers', fixAttempts), el('button', { className: 'btn', textContent: 'Corriger' })));
     fix.ontoggle = () => { fixMade.value = value().made; fixAttempts.value = value().attempts; };
-    panel.append(big, el('div', { className: 'meter' }, bar), small,
-      el('div', { className: 'taps' }, button('Réussi', () => add(1, 1), 'primary'), button('Raté', () => add(0, 1))), el('div', { className: 'row' }, undo),
+    panel.append(...[big, d.shots && el('div', { className: 'meter' }, bar), small,
+      el('div', { className: 'taps' }, hit, miss), el('div', { className: 'row' }, undo),
       el('form', { className: 'serie', onsubmit: e => {
         e.preventDefault();
         if (!whole(attempts)) return toast('Indique le nombre de lancers de la série.');
         if (whole(made) > whole(attempts)) return toast('Il y a plus de paniers réussis que de lancers.');
         if (add(whole(made), whole(attempts))) e.target.reset();
-      } }, el('p', { textContent: 'Ou ajoute une série entière :' }), field('Réussis', made), field('Lancers', attempts), el('button', { className: 'btn', textContent: 'Ajouter' })), fix);
+      } }, el('p', { textContent: 'Ou ajoute une série entière :' }), field('Réussis', made), field('Lancers', attempts), el('button', { className: 'btn', textContent: 'Ajouter' })), fix,
+      !d.shots && el('label', { className: 'check' }, finished, "J'ai fini mes lancers")].filter(Boolean));
   } else if (ex.type === 'dribble' || d.amount != null) {
     const steppers = ex.type === 'dribble' ? [['reps_out', 'Aller', d.out, 1, ''], ['reps_back', 'Retour', d.back, 1, '']] : [['amount', d.label, d.amount, d.amount >= 10 ? 5 : 1, ' ' + d.unit]];
     for (const [k, label, goal, step, unit] of steppers) {
@@ -860,8 +869,9 @@ function exerciseForm(p, ex) {
   free.hidden = !other;
   const labels = [...new Set(['Footing', 'Musculation', 'Gainage', 'Étirements', ...data.exercises.filter(e => e.type === 'autre').map(e => e.details.label)])];
   const boxes = {
-    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field('Nombre de lancers', numberInput('shots', { min: 1, value: d.shots ?? 50 })),
-      field('Réussite visée en % (facultatif)', numberInput('pct', { min: 1, max: 100, value: ex?.goal_pct ?? '' })))),
+    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field('Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
+      field('Réussite visée en % (facultatif)', numberInput('pct', { min: 1, max: 100, value: ex?.goal_pct ?? '' }))),
+    el('small', { className: 'muted', textContent: 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
     dribble: el('div', { className: 'stack' }, field('Distance', el('select', { name: 'distance', onchange: e => { free.hidden = e.target.value !== ''; } },
       DISTANCES.map(t => new Option(t, t, false, t === (d.distance || 'Largeur du terrain'))), new Option('Autre distance', '', false, other))), free, seq.node,
     el('div', { className: 'pair' }, field("Fois à l'aller", numberInput('out', { value: d.out ?? 4 })), field('Fois au retour', numberInput('back', { value: d.back ?? 4 })))),
@@ -887,7 +897,7 @@ function exerciseForm(p, ex) {
     const t = used ? type : f.get('type');
     if (!textOf(f, 'name')) refuse("Donne un nom à l'exercice.");
     let details;
-    if (t === 'panier') details = { ...pos.point, shots: wholeOf(f, 'shots', 1, 'Nombre de lancers') };
+    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, 'Lancers obligatoires') : null };
     else if (t === 'dribble') {
       details = { distance: f.get('distance') || textOf(f, 'freeDistance') || refuse('Indique la distance.'), sequence: seq.seq, out: wholeOf(f, 'out', 0, "Fois à l'aller"), back: wholeOf(f, 'back', 0, 'Fois au retour') };
       if (!seq.seq.length) refuse("Compose l'enchaînement avec les boutons Gauche et Droite.");

@@ -17,7 +17,7 @@ const store = {
 function isDone(ex, entry) {
   if (!entry) return false;
   const d = ex.details;
-  const reached = ex.type === 'panier' ? entry.attempts > 0 && entry.attempts >= (d.shots || 1)
+  const reached = ex.type === 'panier' ? entry.attempts > 0 && (d.shots ? entry.attempts >= d.shots : entry.checked)
     : ex.type === 'dribble' ? entry.reps_out >= (d.out || 0) && entry.reps_back >= (d.back || 0)
     : d.amount == null ? entry.checked : entry.amount >= d.amount;
   return Boolean(reached && (!ex.video_required || entry.video_at));
