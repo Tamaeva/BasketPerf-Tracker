@@ -10,7 +10,7 @@
   <uses-permission android:name="android.permission.CAMERA" />
   <uses-permission android:name="android.permission.RECORD_AUDIO" />
   <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
-  <!-- notifications du joueur : accord, rappels gardés après un redémarrage, recherche de commentaires -->
+  <!-- notifications : accord, rappels gardés après un redémarrage, questions au serveur -->
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -40,6 +40,6 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
-    <service android:name=".CommentJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
+    <service android:name=".WatchJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false" />
   </application>
 </manifest>

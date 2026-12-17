@@ -298,6 +298,7 @@ function dayView(day) {
   const out = [];
   if (role === 'player' && day === today()) out.push(notifs.invite(), goalsPanel(), unreadPanel());
   if (role === 'coach') {
+    if (day === today()) out.push(notifs.invite());
     const toSee = data.entries.filter(e => e.video_path && !data.comments.some(c => c.exercise_id === e.exercise_id && c.day === e.day)).sort((a, b) => a.day < b.day ? 1 : -1);
     if (toSee.length) out.push(el('section', { className: 'panel' }, el('h2', { textContent: `${plural(toSee.length, 'vidéo')} à commenter` }),
       el('ul', { className: 'links' }, toSee.slice(0, 5).map(e => el('li', {}, el('a', { href: `#exo/${e.exercise_id}/${e.day}`, textContent: `${data.exercises.find(x => x.id === e.exercise_id).name}, ${shortDate(e.day)}` }))))));
@@ -1008,7 +1009,7 @@ function accountView() {
       e.preventDefault();
       if (name.value.trim() && await attempt(e.submitter, () => api.rename(name.value.trim()))) refresh('Prénom enregistré.');
     } }, field('Prénom', name), el('button', { className: 'btn', textContent: 'Enregistrer' })))];
-  if (role === 'player') out.push(notifs.panel());
+  out.push(notifs.panel());
   if (api.demo) out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: 'Démonstration' }), el('p', { className: 'muted', textContent: 'Ces données sont des exemples, sur cet appareil seulement.' }),
     el('div', { className: 'row' }, button(role === 'coach' ? 'Voir comme joueur' : 'Voir comme entraîneur', () => { store.set('bp-demo-role', role === 'coach' ? 'player' : 'coach'); go('jour'); start(); }, 'primary'),
       button('Remettre les exemples', () => { if (confirm('Effacer tes essais et remettre les exemples ?')) { store.drop('bp-demo'); start(); } }), button('Quitter la démonstration', signOut))));

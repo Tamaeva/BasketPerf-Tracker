@@ -154,13 +154,13 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
-        public boolean watch(String base, String key, String token) {
-            return CommentJob.start(MainActivity.this, base, key, token);
+        public boolean watch(String base, String key, String token, String coachHour) {
+            return WatchJob.start(MainActivity.this, base, key, token, coachHour);
         }
 
         @JavascriptInterface
         public void unwatch() {
-            CommentJob.stop(MainActivity.this);
+            WatchJob.stop(MainActivity.this);
         }
 
         @JavascriptInterface
@@ -171,6 +171,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void setLastComment(double at) {
             Notifier.prefs(MainActivity.this).edit().putLong("comment", (long) at).apply();
+        }
+
+        @JavascriptInterface
+        public String lastReport() {
+            return Notifier.prefs(MainActivity.this).getString("report", "");
+        }
+
+        @JavascriptInterface
+        public void setLastReport(String day) {
+            Notifier.prefs(MainActivity.this).edit().putString("report", day).apply();
         }
 
         /** Un WebView ne sait pas télécharger un fichier créé par la page. */
