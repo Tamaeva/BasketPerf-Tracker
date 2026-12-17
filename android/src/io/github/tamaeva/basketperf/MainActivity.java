@@ -2,6 +2,7 @@ package io.github.tamaeva.basketperf;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.NotificationManager;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -9,6 +10,7 @@ import android.content.res.Configuration;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
@@ -33,7 +35,7 @@ public class MainActivity extends Activity {
     // Domaine réservé par Android aux fichiers embarqués. Ne pas le changer :
     // les données enregistrées dans l'application y sont rattachées.
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int EXPORT = 1, IMPORT = 2, MEDIA = 3;
+    private static final int EXPORT = 1, IMPORT = 2, MEDIA = 3, NOTIFY = 4;
 
     private WebView web;
     private String pendingExport;
@@ -56,7 +58,19 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new Client());
         web.setWebChromeClient(new Chrome());
         setContentView(web);
-        web.loadUrl("https://" + HOST + "/index.html");
+        open(getIntent());
+    }
+
+    /** Page demandée par une notification, sinon l'accueil. */
+    private void open(Intent intent) {
+        String hash = intent.getStringExtra("hash");
+        web.loadUrl("https://" + HOST + "/index.html" + (hash != null && hash.matches("[A-Za-z0-9/-]+") ? "#" + hash : ""));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (intent.hasExtra("hash")) open(intent);
     }
 
     @Override
@@ -98,8 +112,68 @@ public class MainActivity extends Activity {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
-    /** Appelé par matchs.js : un WebView ne sait pas télécharger un fichier créé par la page. */
+    private boolean notificationsAllowed() {
+        return getSystemService(NotificationManager.class).areNotificationsEnabled();
+    }
+
+    /** Ce que les pages peuvent demander à Android : notifications (notifs.js), export (matchs.js). */
     private class Bridge {
+        @JavascriptInterface
+        public boolean allowed() {
+            return notificationsAllowed();
+        }
+
+        /** La réponse arrive dans window.onNotifyAnswer. */
+        @JavascriptInterface
+        public void ask() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, NOTIFY);
+                    else answerNotify();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openSettings() {
+            Intent i = Build.VERSION.SDK_INT >= 26
+                    ? new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    : new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null));
+            startActivity(i);
+        }
+
+        @JavascriptInterface
+        public void notify(String tag, String title, String text, String hash) {
+            Notifier.show(MainActivity.this, tag, title, text, hash);
+        }
+
+        @JavascriptInterface
+        public void plan(String json) {
+            Notifier.plan(MainActivity.this, json);
+        }
+
+        @JavascriptInterface
+        public boolean watch(String base, String key, String token) {
+            return CommentJob.start(MainActivity.this, base, key, token);
+        }
+
+        @JavascriptInterface
+        public void unwatch() {
+            CommentJob.stop(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public double lastComment() {
+            return Notifier.prefs(MainActivity.this).getLong("comment", 0);
+        }
+
+        @JavascriptInterface
+        public void setLastComment(double at) {
+            Notifier.prefs(MainActivity.this).edit().putLong("comment", (long) at).apply();
+        }
+
+        /** Un WebView ne sait pas télécharger un fichier créé par la page. */
         @JavascriptInterface
         public void save(final String name, final String text) {
             runOnUiThread(new Runnable() {
@@ -202,8 +276,13 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    private void answerNotify() {
+        web.evaluateJavascript("window.onNotifyAnswer && onNotifyAnswer(" + notificationsAllowed() + ")", null);
+    }
+
     @Override
     public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == NOTIFY) answerNotify();
         if (code != MEDIA || pendingMedia == null) return;
         PermissionRequest request = pendingMedia;
         pendingMedia = null;
