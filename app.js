@@ -332,7 +332,7 @@ function unreadPanel() {
 const weekText = monday => monday === weekStart(today()) ? 'Cette semaine' : `Semaine du ${shortDate(monday)}`;
 const hasResult = (p, day) => data.entries.some(e => e.day === day && data.exercises.some(x => x.id === e.exercise_id && x.program_id === p.id));
 // programmes de la semaine dont le joueur choisit les jours
-const freePrograms = monday => data.programs.map(p => ({ p, ...weekPlan(data, p, monday) })).filter(w => w.quota && data.exercises.some(x => x.program_id === w.p.id && w.days.some(d => isActive(x, d))));
+const freePrograms = monday => data.programs.map(p => ({ p, ...weekPlan(data, p, monday) })).filter(w => w.quota);
 
 // ce qui reste à placer cette semaine, avec un raccourci pour aujourd'hui
 function toPlacePanel(day) {
@@ -712,7 +712,7 @@ function programView(id) {
   };
   return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Planning'),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) }),
-      week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
+      currentPlan(p)?.per_week && week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
     p.note && el('p', { className: 'instruction', textContent: p.note }), !coach && notifs.programToggle(p),
     list.length ? el('ol', { className: 'cards' }, list.map((ex, i) => el('li', { className: 'card' },
       el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}${ex.demo_path || ex.demo_youtube ? ', avec démonstration' : ''}` }),

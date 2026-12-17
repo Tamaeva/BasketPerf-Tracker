@@ -40,14 +40,14 @@ const weekStart = day => addDays(day, -((asDate(day).getDay() + 6) % 7)); // lun
 const weekDays = monday => [0, 1, 2, 3, 4, 5, 6].map(n => addDays(monday, n));
 const inStep = (s, day) => day >= s.from && (!s.to || day <= s.to);
 const covers = (schedule, day) => schedule.some(s => inStep(s, day) && s.days.includes(asDate(day).getDay()));
+const isActive = (ex, day) => day >= ex.from_day && (!ex.until_day || day <= ex.until_day);
 // programme dont le joueur choisit les jours : ce qui est demandé et placé dans la semaine
 const freeStep = (p, day) => p.schedule.find(s => s.per_week && inStep(s, day));
 function weekPlan(data, p, monday) {
-  const days = weekDays(monday).filter(d => freeStep(p, d));
+  const days = weekDays(monday).filter(d => freeStep(p, d) && data.exercises.some(ex => ex.program_id === p.id && isActive(ex, d)));
   return { days, quota: days.length ? Math.min(days.length, freeStep(p, days[days.length - 1]).per_week) : 0,
     placed: days.filter(d => data.sessions.some(s => s.program_id === p.id && s.day === d)) };
 }
-const isActive = (ex, day) => day >= ex.from_day && (!ex.until_day || day <= ex.until_day);
 function isPlanned(data, ex, day) {
   const p = data.programs.find(x => x.id === ex.program_id);
   return Boolean(p) && isActive(ex, day)
