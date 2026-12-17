@@ -18,7 +18,8 @@ HERE = Path(__file__).resolve().parent
 SITE = HERE.parent
 OUT = HERE / 'build'
 APK = SITE / 'BasketPerf-Tracker.apk'
-FILES = ['index.html', 'style.css', 'script.js', 'icon.svg']
+FILES = ['index.html', 'style.css', 'config.js', 'api.js', 'stats.js', 'app.js', 'icon.svg',
+         'matchs.html', 'matchs.css', 'matchs.js']
 KEYS = Path.home() / 'BasketPerf-cle'
 KEY, PASSWORD = KEYS / 'basketperf.p12', KEYS / 'mot-de-passe.txt'
 

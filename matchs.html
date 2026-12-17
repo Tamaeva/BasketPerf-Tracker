@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<!-- BasketPerf Tracker : une seule page. Logique : matchs.js · style : matchs.css
+     Les matchs sont gardés dans le navigateur (localStorage), rien n'est envoyé. -->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stats de match - BasketPerf</title>
+<meta name="description" content="Note tes stats de basket après chaque match, vois tes moyennes et suis ta progression.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="matchs.css">
+</head>
+<body>
+<header class="top">
+  <h1><img src="icon.svg" alt="" width="32" height="32">BasketPerf</h1>
+  <button class="btn primary" data-add>Ajouter un match</button>
+</header>
+
+<main>
+  <p><a class="btn" href="index.html">Retour aux entraînements</a></p>
+  <noscript><p class="notice">Active JavaScript pour utiliser BasketPerf.</p></noscript>
+  <p class="notice" id="notice" role="alert" hidden></p>
+
+  <section class="empty" id="empty" hidden>
+    <h2>Aucun match pour l'instant</h2>
+    <p>Note tes stats après ton prochain match : tes moyennes et ta courbe de progression apparaîtront ici.</p>
+    <button class="btn primary" data-add>Ajouter mon premier match</button>
+  </section>
+
+  <div id="content" hidden>
+    <div class="filter">
+      <label for="period">Période</label>
+      <select id="period">
+        <option value="0">Tous les matchs</option>
+        <option value="5">5 derniers matchs</option>
+        <option value="10">10 derniers matchs</option>
+      </select>
+      <span id="record"></span>
+    </div>
+
+    <section class="board" aria-label="Moyennes par match">
+      <div class="hero"><b id="avgPts"></b><span>points par match</span></div>
+      <dl class="avgs" id="avgs"></dl>
+      <div class="shots" id="shots"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Progression</h2>
+        <label class="sr" for="metric">Statistique affichée</label>
+        <select id="metric"></select>
+      </div>
+      <div class="chart" id="chart"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head"><h2>Matchs</h2></div>
+      <div class="scroll" tabindex="0" role="region" aria-label="Tableau des matchs">
+        <table>
+          <thead><tr>
+            <th scope="col">Date</th><th scope="col">Adversaire</th><th scope="col">Score</th>
+            <th scope="col"><abbr title="Minutes">MIN</abbr></th>
+            <th scope="col"><abbr title="Points">PTS</abbr></th>
+            <th scope="col"><abbr title="Rebonds">REB</abbr></th>
+            <th scope="col"><abbr title="Passes décisives">PD</abbr></th>
+            <th scope="col"><abbr title="Tirs réussis / tentés, hors lancers francs">Tirs</abbr></th>
+            <th scope="col"><abbr title="Tirs à 3 points réussis / tentés">3 pts</abbr></th>
+            <th scope="col"><abbr title="Lancers francs réussis / tentés">LF</abbr></th>
+            <th scope="col"><abbr title="Interceptions">INT</abbr></th>
+            <th scope="col"><abbr title="Contres">CTR</abbr></th>
+            <th scope="col"><abbr title="Balles perdues">BP</abbr></th>
+            <th scope="col"><abbr title="Fautes">F</abbr></th>
+            <th scope="col"><abbr title="Évaluation">ÉVAL</abbr></th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <p class="hint">Évaluation = points + rebonds + passes + interceptions + contres − tirs ratés − lancers ratés − balles perdues.</p>
+    </section>
+  </div>
+
+  <section class="backup">
+    <p>Tes matchs sont enregistrés dans <span id="where">ce navigateur</span> uniquement. Exporte-les pour en garder une copie ou changer d'appareil.</p>
+    <div>
+      <button class="btn" id="export">Exporter</button>
+      <button class="btn" id="import">Importer</button>
+      <input type="file" id="file" accept=".json,application/json" hidden>
+    </div>
+  </section>
+</main>
+
+<dialog id="dialog" aria-labelledby="dialogTitle">
+  <form id="form" novalidate>
+    <h2 id="dialogTitle"></h2>
+    <div class="fields two">
+      <label>Date<input type="date" name="date" required></label>
+      <label>Adversaire<input type="text" name="opponent" maxlength="60" required autocomplete="off"></label>
+    </div>
+    <div class="fields three">
+      <label>Score de ton équipe<input type="number" name="us"></label>
+      <label>Score adverse<input type="number" name="them"></label>
+      <label>Minutes jouées<input type="number" name="min"></label>
+    </div>
+    <fieldset>
+      <legend>Tirs</legend>
+      <div class="shot-grid">
+        <span></span><span aria-hidden="true">Réussis</span><span aria-hidden="true">Tentés</span>
+        <span>2 points</span><input type="number" name="m2" aria-label="2 points réussis"><input type="number" name="a2" aria-label="2 points tentés">
+        <span>3 points</span><input type="number" name="m3" aria-label="3 points réussis"><input type="number" name="a3" aria-label="3 points tentés">
+        <span>Lancers francs</span><input type="number" name="m1" aria-label="Lancers francs réussis"><input type="number" name="a1" aria-label="Lancers francs tentés">
+      </div>
+      <p class="total">Total : <output id="total">0 point</output></p>
+    </fieldset>
+    <fieldset>
+      <legend>Autres stats</legend>
+      <div class="fields three">
+        <label>Rebonds<input type="number" name="reb"></label>
+        <label>Passes décisives<input type="number" name="ast"></label>
+        <label>Interceptions<input type="number" name="stl"></label>
+        <label>Contres<input type="number" name="blk"></label>
+        <label>Balles perdues<input type="number" name="to"></label>
+        <label>Fautes<input type="number" name="pf"></label>
+      </div>
+    </fieldset>
+    <p class="error" id="error" role="alert" hidden></p>
+    <div class="actions">
+      <button type="button" class="btn danger" id="delete">Supprimer</button>
+      <button type="button" class="btn" id="cancel">Annuler</button>
+      <button type="submit" class="btn primary">Enregistrer</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="toast" id="toast" role="status" hidden><span></span><button type="button">Annuler</button></div>
+<script src="matchs.js"></script>
+</body>
+</html>

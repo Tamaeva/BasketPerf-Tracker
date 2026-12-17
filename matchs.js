@@ -325,7 +325,6 @@ function toast(text, undo) {
 
 /* ---------- sauvegarde ---------- */
 const app = window.BasketPerfApp; // présent uniquement dans l'application Android
-$('install').hidden = Boolean(app);
 $('where').textContent = app ? 'cette application' : 'ce navigateur';
 
 $('export').onclick = () => {

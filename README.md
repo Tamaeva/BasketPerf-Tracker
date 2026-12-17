@@ -1,15 +1,24 @@
 # BasketPerf Tracker
 
-Site pour noter ses stats de basket après chaque match, voir ses moyennes et suivre sa progression.
+Programme d'entraînement de basket partagé entre un entraîneur et un joueur, sur le web et en application Android.
 
-- Ouvrir `index.html` dans un navigateur suffit : rien à installer.
-- Les matchs sont enregistrés dans le navigateur. « Exporter » et « Importer » servent à les sauvegarder ou à changer d'appareil.
+- **Entraîneur** : crée les programmes et les exercices (paniers, dribbles, autres), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
+- **Joueur** : voit ce qu'il a à faire dans la journée, compte ses paniers, envoie ses vidéos.
+- **Les deux** : assiduité, précision, carte de tir, volume et suivi par exercice.
+
+Un exercice est fait quand la quantité demandée est atteinte et, si elle est obligatoire, quand la vidéo est envoyée.
+
+Pour la mise en service, voir [INSTALLATION.md](INSTALLATION.md). Tant que `config.js` est vide, le site tourne en démonstration avec des données d'exemple.
 
 | Fichier | Rôle |
 |---|---|
-| `index.html` | structure de la page |
-| `style.css` | apparence, thèmes clair et sombre |
-| `script.js` | calculs, graphique, enregistrement |
+| `index.html`, `style.css` | page et apparence |
+| `config.js` | adresse du serveur |
+| `api.js` | accès aux données, démonstration |
+| `stats.js` | planning, calculs, terrain, graphiques |
+| `app.js` | écrans de l'entraîneur et du joueur |
+| `supabase.sql` | base de données et règles d'accès |
+| `matchs.*` | stats de match, gardées sur l'appareil |
 | `android/` | application Android, qui embarque les fichiers ci-dessus |
 | `BasketPerf-Tracker.apk` | application à installer, téléchargée depuis le site |
 
@@ -19,6 +28,6 @@ Après une modification du site :
 
 1. Dans `android/AndroidManifest.xml`, augmenter `versionCode` de 1 et changer `versionName`.
 2. Lancer `python android/build.py` (il faut Android Studio).
-3. Envoyer la nouvelle APK avec un commit et un push.
+3. Envoyer la nouvelle APK avec un commit et un push, puis la réinstaller sur les téléphones.
 
 La clé de signature est dans `BasketPerf-cle`, dans le dossier utilisateur. En garder une copie et ne jamais la mettre dans ce repo : sans elle, l'application installée ne peut plus être mise à jour.

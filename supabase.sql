@@ -1,0 +1,199 @@
+-- BasketPerf : base de données, règles d'accès et espace de stockage.
+-- À coller dans Supabase > SQL Editor, puis « Run ». Peut être relancé sans perte.
+--
+-- Deux comptes au maximum ont accès aux données : un entraîneur et un joueur.
+--   entraîneur : programmes, exercices, objectifs, commentaires
+--   joueur     : ses résultats et ses vidéos
+-- « Exercice fait » est calculé ici (entry_rules), jamais par le téléphone.
+
+-- ---------- tables ----------
+create table if not exists public.profiles (
+  role    text primary key check (role in ('coach', 'player')),
+  user_id uuid not null unique default auth.uid() references auth.users on delete cascade,
+  name    text not null check (char_length(name) between 1 and 60)
+);
+
+create table if not exists public.programs (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null check (char_length(name) between 1 and 80),
+  note        text not null default '',
+  -- [{"from":"2026-01-05","to":null,"days":[1,3,5]}] ; jours : 0 = dimanche
+  schedule    jsonb not null default '[]',
+  archived_on date,
+  created_at  timestamptz not null default now()
+);
+
+create table if not exists public.exercises (
+  id             uuid primary key default gen_random_uuid(),
+  program_id     uuid not null references public.programs on delete cascade,
+  position       integer not null default 0,
+  name           text not null check (char_length(name) between 1 and 80),
+  type           text not null check (type in ('panier', 'dribble', 'autre')),
+  -- panier  : {"x":0.5,"y":0.4,"shots":50}
+  -- dribble : {"distance":"...","sequence":["G","D"],"out":4,"back":4}
+  -- autre   : {"label":"Footing","amount":20,"unit":"min"} ; amount vide = case à cocher
+  details        jsonb not null default '{}',
+  note           text not null default '',
+  video_required boolean not null default false,
+  goal_text      text not null default '',
+  goal_pct       integer check (goal_pct between 1 and 100),
+  goal_deadline  date,
+  from_day       date not null default current_date,
+  until_day      date,
+  created_at     timestamptz not null default now()
+);
+create index if not exists exercises_program on public.exercises (program_id);
+
+create table if not exists public.entries (
+  exercise_id uuid not null references public.exercises on delete cascade,
+  day         date not null,
+  made        integer not null default 0 check (made >= 0),
+  attempts    integer not null default 0 check (attempts between 0 and 10000),
+  reps_out    integer not null default 0 check (reps_out between 0 and 10000),
+  reps_back   integer not null default 0 check (reps_back between 0 and 10000),
+  amount      numeric not null default 0 check (amount between 0 and 1000000),
+  checked     boolean not null default false,
+  video_path  text,
+  video_size  bigint not null default 0,
+  video_at    timestamptz,
+  done        boolean not null default false,
+  updated_at  timestamptz not null default now(),
+  primary key (exercise_id, day),
+  constraint made_within_attempts check (made <= attempts)
+);
+create index if not exists entries_updated on public.entries (updated_at);
+
+create table if not exists public.comments (
+  id          uuid primary key default gen_random_uuid(),
+  exercise_id uuid not null,
+  day         date not null,
+  body        text not null default '' check (char_length(body) <= 2000),
+  audio_path  text,
+  created_at  timestamptz not null default now(),
+  foreign key (exercise_id, day) references public.entries on delete cascade,
+  constraint not_empty check (body <> '' or audio_path is not null)
+);
+create index if not exists comments_entry on public.comments (exercise_id, day);
+
+create table if not exists public.goals (
+  id          uuid primary key default gen_random_uuid(),
+  title       text not null check (char_length(title) between 1 and 120),
+  note        text not null default '',
+  deadline    date,
+  achieved_on date,
+  created_at  timestamptz not null default now()
+);
+
+-- ---------- fonctions ----------
+create or replace function public.my_role() returns text
+language sql stable security definer set search_path = ''
+as $$ select role from public.profiles where user_id = auth.uid() $$;
+revoke all on function public.my_role() from public, anon;
+grant execute on function public.my_role() to authenticated;
+
+create or replace function public.entry_rules() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+declare ex public.exercises; d jsonb; reached boolean;
+begin
+  if tg_op = 'UPDATE' and public.my_role() = 'coach' then
+    -- l'entraîneur peut seulement effacer une vidéo : le résultat du joueur ne bouge pas
+    if new.video_path is not null then new := old; return new; end if;
+    new := old;
+    new.video_path := null; new.video_size := 0; new.updated_at := now();
+    return new;
+  end if;
+
+  if new.video_path is null then new.video_at := null; new.video_size := 0;
+  elsif tg_op = 'INSERT' or old.video_path is distinct from new.video_path then new.video_at := now();
+  else new.video_at := old.video_at;
+  end if;
+  -- vidéo effacée par l'entraîneur pour faire de la place : elle reste comptée
+  if tg_op = 'UPDATE' and old.video_path is null and old.video_at is not null and new.video_path is null then
+    new.video_at := old.video_at;
+  end if;
+
+  select * into ex from public.exercises where id = new.exercise_id;
+  d := ex.details;
+  reached := case ex.type
+    when 'panier' then new.attempts > 0 and new.attempts >= coalesce((d->>'shots')::int, 1)
+    when 'dribble' then new.reps_out >= coalesce((d->>'out')::int, 0)
+                    and new.reps_back >= coalesce((d->>'back')::int, 0)
+    else case when (d->>'amount') is null then new.checked
+              else new.amount >= (d->>'amount')::numeric end
+  end;
+  new.done := coalesce(reached, false) and (not coalesce(ex.video_required, false) or new.video_at is not null);
+  new.updated_at := now();
+  return new;
+end $$;
+revoke all on function public.entry_rules() from public, anon, authenticated;
+
+drop trigger if exists entry_rules on public.entries;
+create trigger entry_rules before insert or update on public.entries
+  for each row execute function public.entry_rules();
+
+-- ---------- droits ----------
+alter table public.profiles  enable row level security;
+alter table public.programs  enable row level security;
+alter table public.exercises enable row level security;
+alter table public.entries   enable row level security;
+alter table public.comments  enable row level security;
+alter table public.goals     enable row level security;
+
+revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals
+  from anon, authenticated;
+grant select, insert on public.profiles to authenticated;
+grant update (name) on public.profiles to authenticated;
+grant select, insert, update, delete on public.programs, public.exercises, public.goals to authenticated;
+grant select, insert, update on public.entries to authenticated;
+grant select, insert, delete on public.comments to authenticated;
+
+drop policy if exists "lire" on public.profiles;
+create policy "lire" on public.profiles for select to authenticated
+  using (user_id = (select auth.uid()) or (select public.my_role()) is not null);
+drop policy if exists "choisir son profil" on public.profiles;
+create policy "choisir son profil" on public.profiles for insert to authenticated
+  with check (user_id = (select auth.uid()));
+drop policy if exists "changer son nom" on public.profiles;
+create policy "changer son nom" on public.profiles for update to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+do $$
+declare t text;
+begin
+  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals'] loop
+    execute format('drop policy if exists "lire" on public.%I', t);
+    execute format('create policy "lire" on public.%I for select to authenticated using ((select public.my_role()) is not null)', t);
+  end loop;
+  foreach t in array array['programs', 'exercises', 'comments', 'goals'] loop
+    execute format('drop policy if exists "entraîneur" on public.%I', t);
+    execute format('create policy "entraîneur" on public.%I for all to authenticated using ((select public.my_role()) = ''coach'') with check ((select public.my_role()) = ''coach'')', t);
+  end loop;
+end $$;
+
+drop policy if exists "joueur ajoute" on public.entries;
+create policy "joueur ajoute" on public.entries for insert to authenticated
+  with check ((select public.my_role()) = 'player');
+drop policy if exists "modifier" on public.entries; -- limité pour l'entraîneur par entry_rules
+create policy "modifier" on public.entries for update to authenticated
+  using ((select public.my_role()) is not null) with check ((select public.my_role()) is not null);
+
+-- ---------- vidéos et messages audio (privés, 50 Mo par fichier) ----------
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('media', 'media', false, 52428800, array['video/*', 'audio/*'])
+on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit,
+  allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "basketperf lire" on storage.objects;
+create policy "basketperf lire" on storage.objects for select to authenticated
+  using (bucket_id = 'media' and (select public.my_role()) is not null);
+drop policy if exists "basketperf envoyer" on storage.objects;
+create policy "basketperf envoyer" on storage.objects for insert to authenticated
+  with check (bucket_id = 'media' and (
+    ((select public.my_role()) = 'player' and name like 'videos/%') or
+    ((select public.my_role()) = 'coach' and name like 'audios/%')));
+drop policy if exists "basketperf supprimer" on storage.objects;
+create policy "basketperf supprimer" on storage.objects for delete to authenticated
+  using (bucket_id = 'media' and (
+    (select public.my_role()) = 'coach' or
+    ((select public.my_role()) = 'player' and name like 'videos/%')));

@@ -1,11 +1,18 @@
 package io.github.tamaeva.basketperf;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.View;
+import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -18,17 +25,22 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 /** Affiche les fichiers du site, embarqués dans l'APK (assets/). */
 public class MainActivity extends Activity {
     // Domaine réservé par Android aux fichiers embarqués. Ne pas le changer :
-    // les matchs enregistrés dans l'application y sont rattachés.
+    // les données enregistrées dans l'application y sont rattachées.
     private static final String HOST = "appassets.androidplatform.net";
-    private static final int EXPORT = 1, IMPORT = 2;
+    private static final int EXPORT = 1, IMPORT = 2, MEDIA = 3;
 
     private WebView web;
     private String pendingExport;
     private ValueCallback<Uri[]> pendingImport;
+    private PermissionRequest pendingMedia;
+    private View fullScreen;
+    private WebChromeClient.CustomViewCallback leaveFullScreen;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -59,10 +71,14 @@ public class MainActivity extends Activity {
         super.onDestroy();
     }
 
-    /** Retour ferme d'abord le formulaire s'il est ouvert. */
+    /** Retour ferme la fenêtre ouverte, puis remonte d'une page, puis quitte. */
     @Override
     public void onBackPressed() {
-        web.evaluateJavascript("dialog.open ? (dialog.close(), true) : false", new ValueCallback<String>() {
+        if (fullScreen != null) {
+            leaveFullScreen.onCustomViewHidden();
+            return;
+        }
+        web.evaluateJavascript("window.appBack ? appBack() : dialog.open ? (dialog.close(), true) : (location.href = 'index.html', true)", new ValueCallback<String>() {
             @Override
             public void onReceiveValue(String closed) {
                 if (!"true".equals(closed)) finish();
@@ -70,11 +86,19 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** Remet les barres du système, avec les icônes claires ou sombres du thème. */
+    private void restoreSystemBars() {
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int flags = dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+        if (!dark && Build.VERSION.SDK_INT >= 27) flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
+
     private void toast(String text) {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
 
-    /** Appelé par script.js : un WebView ne sait pas télécharger un fichier créé par la page. */
+    /** Appelé par matchs.js : un WebView ne sait pas télécharger un fichier créé par la page. */
     private class Bridge {
         @JavascriptInterface
         public void save(final String name, final String text) {
@@ -98,12 +122,69 @@ public class MainActivity extends Activity {
     }
 
     private class Chrome extends WebChromeClient {
+        /** Vidéo en plein écran, barres du système masquées. */
+        @Override
+        public void onShowCustomView(View view, CustomViewCallback callback) {
+            if (fullScreen != null) {
+                callback.onCustomViewHidden();
+                return;
+            }
+            fullScreen = view;
+            leaveFullScreen = callback;
+            view.setBackgroundColor(0xFF000000);
+            addContentView(view, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
+
+        @Override
+        public void onHideCustomView() {
+            if (fullScreen == null) return;
+            ((ViewGroup) fullScreen.getParent()).removeView(fullScreen);
+            fullScreen = null;
+            leaveFullScreen = null;
+            restoreSystemBars();
+        }
+
+        /** Caméra et micro : seulement pour les pages embarquées, après accord de l'utilisateur. */
+        @Override
+        public void onPermissionRequest(PermissionRequest request) {
+            if (!HOST.equals(request.getOrigin().getHost())) {
+                request.deny();
+                return;
+            }
+            List<String> missing = new ArrayList<>();
+            for (String resource : request.getResources()) {
+                String permission = permissionFor(resource);
+                if (permission == null) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) missing.add(permission);
+            }
+            if (missing.isEmpty()) {
+                request.grant(request.getResources());
+                return;
+            }
+            if (pendingMedia != null) pendingMedia.deny();
+            pendingMedia = request;
+            requestPermissions(missing.toArray(new String[0]), MEDIA);
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (request == pendingMedia) pendingMedia = null;
+        }
+
         @Override
         public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
             if (pendingImport != null) pendingImport.onReceiveValue(null);
             pendingImport = callback;
-            // tous les types : certains téléphones ne reconnaissent pas les .json
-            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            String[] accepted = params.getAcceptTypes();
+            boolean video = accepted != null && accepted.length > 0 && accepted[0].startsWith("video/");
+            // sinon tous les types : certains téléphones ne reconnaissent pas les .json
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(video ? "video/*" : "*/*");
             try {
                 startActivityForResult(i, IMPORT);
             } catch (ActivityNotFoundException e) {
@@ -113,6 +194,26 @@ public class MainActivity extends Activity {
             }
             return true;
         }
+    }
+
+    private static String permissionFor(String resource) {
+        if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) return Manifest.permission.CAMERA;
+        if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return Manifest.permission.RECORD_AUDIO;
+        return null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code != MEDIA || pendingMedia == null) return;
+        PermissionRequest request = pendingMedia;
+        pendingMedia = null;
+        for (String resource : request.getResources()) {
+            if (checkSelfPermission(permissionFor(resource)) != PackageManager.PERMISSION_GRANTED) {
+                request.deny();
+                return;
+            }
+        }
+        request.grant(request.getResources());
     }
 
     @Override
