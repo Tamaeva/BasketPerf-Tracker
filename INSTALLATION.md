@@ -16,7 +16,7 @@ GitHub Pages affiche le site, mais ne peut pas garder de données. Les programme
 2. Colle tout le contenu de `supabase.sql`, puis clique sur **Run**. Si Supabase demande une confirmation, accepte : le script remplace seulement ses propres règles et n'efface aucune donnée.
 3. Le résultat doit être un succès, sans message d'erreur en rouge. En cas d'erreur, copie le message et ne passe pas à la suite.
 
-Si tu avais déjà exécuté une version précédente de `supabase.sql`, recommence cette étape avec la nouvelle : elle ajoute ce qui manque et garde tes données.
+Si tu avais déjà exécuté une version précédente de `supabase.sql`, recommence cette étape avec la nouvelle : elle ajoute ce qui manque et garde tes données. Fais-le **avant** de publier la nouvelle version du site.
 
 ## 3. Créer les deux comptes
 
@@ -53,6 +53,7 @@ Si l'application avertit que les inscriptions sont encore ouvertes, reviens à l
 1. L'entraîneur crée un programme pour aujourd'hui, avec un exercice à vidéo obligatoire.
 2. Le joueur le voit apparaître en moins d'une minute, note ses lancers et envoie une courte vidéo : l'exercice passe à « Fait ».
 3. L'entraîneur regarde la vidéo et envoie un commentaire audio, que le joueur peut écouter.
+4. Sur son téléphone, le joueur ouvre **Compte > Activer les notifications**. Si elles n'arrivent pas quand l'application est fermée, retire BasketPerf de l'économie de batterie dans les réglages Android.
 
 ## Limites de l'offre gratuite (vérifiées en décembre 2026)
 
