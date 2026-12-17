@@ -410,6 +410,10 @@ function mediaPlayer(kind, path) {
 }
 const extension = blob => ({ 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/3gpp': '3gp', 'audio/mp4': 'm4a', 'audio/webm': 'webm', 'audio/ogg': 'ogg' })[blob.type.split(';')[0]] || 'bin';
 
+const megabytes = size => `${nf1.format(size / 1048576)} Mo`;
+const videoProblem = f => !f.type.startsWith('video/') ? "Ce fichier n'est pas une vidéo."
+  : f.size > MAX_FILE ? `Cette vidéo pèse ${megabytes(f.size)}, le maximum est 50 Mo. Avec « Filmer », la vidéo sera plus légère.` : '';
+
 function videoPanel(ex, entry, day) {
   const key = keyOf(ex, day), up = uploads.get(key), has = Boolean(entry?.video_path);
   const panel = el('section', { className: 'panel stack' }, el('h2', { textContent: 'Vidéo' }));
@@ -436,8 +440,7 @@ function videoPanel(ex, entry, day) {
   const file = el('input', { type: 'file', accept: 'video/*', hidden: true, onchange: e => {
     const f = e.target.files[0];
     if (!f) return;
-    if (!f.type.startsWith('video/')) return toast("Ce fichier n'est pas une vidéo.");
-    if (f.size > MAX_FILE) return toast(`Cette vidéo pèse ${nf0.format(f.size / 1048576)} Mo, le maximum est 50 Mo. Avec « Filmer », la vidéo sera plus légère.`);
+    if (videoProblem(f)) return toast(videoProblem(f));
     sendVideo(ex, day, f);
   } });
   panel.append(el('div', { className: 'row' },
@@ -448,7 +451,7 @@ function videoPanel(ex, entry, day) {
 
 async function sendVideo(ex, day, blob) {
   const key = keyOf(ex, day), up = { progress: 0, blob }, path = `videos/${ex.id}/${day}-${uuid()}.${extension(blob)}`;
-  if (blob.size > MAX_FILE) return toast('Cette vidéo dépasse 50 Mo. Filme moins longtemps.');
+  if (videoProblem(blob)) return toast(videoProblem(blob));
   uploads.set(key, up);
   render();
   try {
@@ -643,6 +646,7 @@ function formDialog(title, fields, save, remove) {
     error.hidden = true; btn.disabled = true;
     try {
       const next = await action();
+      if (!btn.isConnected) return refresh(); // fenêtre fermée entre-temps
       dialog.close();
       await sync();
       if (typeof next === 'string') go(next);
@@ -650,6 +654,7 @@ function formDialog(title, fields, save, remove) {
       toast(message);
     } catch (e) {
       if (!e.form) console.error(e);
+      if (!btn.isConnected) return;
       error.textContent = e.form ? e.message : errorText(e);
       error.hidden = false; btn.disabled = false;
       error.scrollIntoView({ block: 'nearest' });
@@ -713,7 +718,10 @@ function programForm(p) {
     confirm: used ? 'Arrêter ce programme ? Les résultats déjà enregistrés restent dans le suivi.' : 'Supprimer ce programme et ses exercices ?',
     action: async () => {
       if (used) await api.put('programs', { ...p, archived_on: today(), schedule: cutBefore(p.schedule, today()) });
-      else await api.remove('programs', p.id);
+      else {
+        await api.remove('programs', p.id);
+        await dropDemos(data.exercises.filter(e => e.program_id === p.id));
+      }
       return 'programmes';
     },
   });
@@ -759,9 +767,77 @@ function sequencePicker(start) {
     button('Effacer', () => { seq.pop(); paint(); }, '', { 'aria-label': 'Effacer le dernier dribble' }))) };
 }
 
+// Identifiant et début d'une vidéo à partir d'un lien YouTube, ou null
+function parseYoutube(link) {
+  let u;
+  try { u = new URL(/^https?:\/\//i.test(link) ? link : 'https://' + link); } catch (e) { return null; }
+  const host = u.hostname.replace(/^(www|m|music)\./, ''), path = u.pathname.split('/').filter(Boolean);
+  const id = host === 'youtu.be' ? path[0]
+    : !['youtube.com', 'youtube-nocookie.com'].includes(host) ? null
+    : ['shorts', 'embed', 'live'].includes(path[0]) ? path[1] : u.searchParams.get('v');
+  if (!/^[\w-]{11}$/.test(id || '')) return null;
+  const t = (u.searchParams.get('t') || u.searchParams.get('start') || '').match(/^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s?)?$/);
+  return { id, start: t ? (Number(t[1]) || 0) * 3600 + (Number(t[2]) || 0) * 60 + (Number(t[3]) || 0) : 0 };
+}
+const youtubeLink = ex => `https://www.youtube.com/watch?v=${ex.demo_youtube}${ex.demo_start ? `&t=${ex.demo_start}s` : ''}`;
+
+function demoPicker(ex) {
+  let blob = null;
+  const start = ex?.demo_path ? 'video' : ex?.demo_youtube ? 'youtube' : 'none';
+  const state = el('p', { className: 'muted', textContent: ex?.demo_path ? `Vidéo actuelle gardée (${megabytes(ex.demo_size)}).` : 'Aucune vidéo choisie. 50 Mo maximum.' });
+  const bar = el('progress', { max: 1, value: 0, hidden: true, 'aria-label': 'Envoi de la démonstration' });
+  const take = f => {
+    if (videoProblem(f)) return toast(videoProblem(f));
+    blob = f;
+    state.textContent = `Nouvelle vidéo prête (${megabytes(f.size)}). Elle partira avec « Enregistrer ».`;
+  };
+  const file = el('input', { type: 'file', accept: 'video/*', hidden: true, onchange: e => { if (e.target.files[0]) take(e.target.files[0]); } });
+  const boxes = {
+    video: el('div', { className: 'stack' }, state, el('div', { className: 'row' }, button('Filmer', async () => { const b = await recorder('video'); if (b) take(b); }),
+      button('Choisir une vidéo', () => { file.value = ''; file.click(); }), file), bar),
+    youtube: field('Lien YouTube', el('input', { name: 'youtube', inputMode: 'url', maxLength: 300, value: ex?.demo_youtube ? youtubeLink(ex) : '', placeholder: 'https://youtu.be/…' })),
+  };
+  const toggle = v => { for (const k in boxes) boxes[k].hidden = k !== v; };
+  toggle(start);
+  const node = el('fieldset', { className: 'stack' }, el('legend', { textContent: 'Vidéo de démonstration (facultatif)' }),
+    choice('demo', [['none', 'Aucune'], ['video', 'Vidéo'], ['youtube', 'YouTube']], start, e => toggle(e.target.value)), boxes.video, boxes.youtube);
+
+  // champs à enregistrer, sans rien envoyer : une erreur de saisie doit sortir avant l'envoi
+  const read = f => {
+    const none = { demo_path: null, demo_size: 0, demo_youtube: null, demo_start: 0 }, kind = f.get('demo');
+    if (kind === 'youtube') {
+      const video = parseYoutube(textOf(f, 'youtube')) || refuse('Colle un lien vers une vidéo YouTube.');
+      return { ...none, demo_youtube: video.id, demo_start: video.start };
+    }
+    if (kind !== 'video') return none;
+    if (!blob && !ex?.demo_path) refuse('Filme ou choisis la vidéo de démonstration.');
+    return blob ? { ...none, demo_path: `demos/${uuid()}.${extension(blob)}`, demo_size: blob.size } : { ...none, demo_path: ex.demo_path, demo_size: ex.demo_size };
+  };
+  // envoie la nouvelle vidéo, enregistre l'exercice, puis efface l'ancienne
+  const save = async (demo, put) => {
+    const fresh = demo.demo_path && demo.demo_path !== ex?.demo_path;
+    if (fresh) {
+      bar.hidden = false; bar.scrollIntoView({ block: 'nearest' });
+      try { await api.upload(demo.demo_path, blob, v => { bar.value = v; }); } finally { bar.hidden = true; }
+    }
+    try {
+      if (fresh && !node.isConnected) refuse('Annulé.');
+      await put();
+    } catch (e) {
+      if (fresh) api.removeMedia([demo.demo_path]).catch(console.warn);
+      throw e;
+    }
+    if (ex?.demo_path && ex.demo_path !== demo.demo_path) api.removeMedia([ex.demo_path]).catch(console.warn);
+  };
+  return { node, read, save };
+}
+// efface les vidéos de démonstration d'exercices supprimés
+const dropDemos = list => { const paths = list.map(e => e.demo_path).filter(Boolean); return api.removeMedia(paths).catch(console.warn); };
+
 function exerciseForm(p, ex) {
   const d = ex?.details || {}, type = ex?.type || 'panier';
   const pos = positionPicker(type === 'panier' ? d : {}), seq = sequencePicker(type === 'dribble' ? d.sequence : ['G', 'D', 'G']);
+  const demo = demoPicker(ex);
   const other = type === 'dribble' && Boolean(ex) && !DISTANCES.includes(d.distance);
   const free = field('Distance précise', el('input', { name: 'freeDistance', maxLength: 60, value: other ? d.distance : '' }));
   free.hidden = !other;
@@ -786,7 +862,8 @@ function exerciseForm(p, ex) {
     used ? el('p', { className: 'muted', textContent: 'Type : ' + TYPES[type] }) : choice('type', Object.entries(TYPES), type, e => toggle(e.target.value)),
     ...Object.values(boxes),
     field('Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
-    el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), "Vidéo obligatoire pour valider l'exercice"),
+    demo.node,
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), "Vidéo du joueur obligatoire pour valider l'exercice"),
     field("Objectif de l'exercice (facultatif)", el('input', { name: 'goal', maxLength: 120, value: ex?.goal_text || '' })),
     field("Délai de l'objectif (facultatif)", el('input', { type: 'date', name: 'deadline', value: ex?.goal_deadline || '' })),
   ], async f => {
@@ -804,14 +881,20 @@ function exerciseForm(p, ex) {
       details = { label: textOf(f, 'label') || refuse("Indique le type d'entraînement."), amount, unit: textOf(f, 'unit') };
     }
     const siblings = data.exercises.filter(e => e.program_id === p.id);
-    await api.put('exercises', {
+    const shown = demo.read(f);
+    const row = {
       ...(ex || { id: uuid(), program_id: p.id, position: siblings.length ? Math.max(...siblings.map(e => e.position)) + 1 : 0, from_day: today(), until_day: null }),
       name: textOf(f, 'name'), type: t, details, note: textOf(f, 'note'), video_required: Boolean(f.get('video')), goal_text: textOf(f, 'goal'),
-      goal_deadline: textOf(f, 'deadline') || null, goal_pct: t === 'panier' && textOf(f, 'pct') ? wholeOf(f, 'pct', 1, 'Réussite visée', 100) : null,
-    });
+      goal_deadline: textOf(f, 'deadline') || null, goal_pct: t === 'panier' && textOf(f, 'pct') ? wholeOf(f, 'pct', 1, 'Réussite visée', 100) : null, ...shown,
+    };
+    await demo.save(shown, () => api.put('exercises', row));
   }, ex && {
-    text: 'Retirer', confirm: used ? 'Retirer cet exercice ? Les résultats déjà enregistrés restent dans le suivi.' : 'Supprimer cet exercice ?', message: 'Exercice retiré.',
-    action: async () => { await (used ? api.put('exercises', { ...ex, until_day: addDays(today(), -1) }) : api.remove('exercises', ex.id)); },
+    text: 'Retirer', confirm: used ? 'Retirer cet exercice ? Les résultats déjà enregistrés restent dans le suivi.' + (ex.demo_path ? ' La vidéo de démonstration sera supprimée.' : '') : 'Supprimer cet exercice ?', message: 'Exercice retiré.',
+    action: async () => {
+      if (used) await api.put('exercises', { ...ex, until_day: addDays(today(), -1), demo_path: null, demo_size: 0 });
+      else await api.remove('exercises', ex.id);
+      await dropDemos([ex]);
+    },
   });
 }
 
@@ -836,10 +919,10 @@ function accountView() {
     } }, field('Nouveau mot de passe (8 caractères au minimum)', pass), el('button', { className: 'btn', textContent: 'Changer' }))));
   }
   if (role === 'coach') {
-    const videos = data.entries.filter(e => e.video_path), old = videos.filter(e => e.day < addDays(today(), -30));
+    const videos = data.entries.filter(e => e.video_path), demos = data.exercises.filter(e => e.demo_path), old = videos.filter(e => e.day < addDays(today(), -30));
     out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: 'Place des vidéos' }),
-      el('p', { className: 'muted', textContent: `${plural(videos.length, 'vidéo')}, ${nf0.format(sum(videos, e => e.video_size) / 1048576)} Mo${api.demo ? '' : ' sur environ 1 000 Mo gratuits'}. Une vidéo supprimée reste comptée dans les résultats.` }),
-      old.length > 0 && el('div', { className: 'row' }, button(`Supprimer les vidéos de plus de 30 jours (${old.length})`, async e => {
+      el('p', { className: 'muted', textContent: `${plural(videos.length, 'vidéo')} du joueur et ${plural(demos.length, 'démonstration')}, ${megabytes(sum(videos, e => e.video_size) + sum(demos, e => e.demo_size))}${api.demo ? '' : ' sur environ 1 000 Mo gratuits'}. Une vidéo du joueur supprimée reste comptée dans les résultats.` }),
+      old.length > 0 && el('div', { className: 'row' }, button(`Supprimer les vidéos du joueur de plus de 30 jours (${old.length})`, async e => {
         const btn = e.currentTarget;
         if (confirm(`Supprimer définitivement ${plural(old.length, 'vidéo')} ?`) && await attempt(btn, async () => { for (const v of old) await api.dropVideo(v); })) refresh('Vidéos supprimées.');
       }, 'danger'))));
