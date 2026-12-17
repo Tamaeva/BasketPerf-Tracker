@@ -153,9 +153,10 @@ public class MainActivity extends Activity {
             Notifier.plan(MainActivity.this, json);
         }
 
+        /** Voir WatchJob.start. */
         @JavascriptInterface
-        public boolean watch(String base, String key, String token, String coachHour) {
-            return WatchJob.start(MainActivity.this, base, key, token, coachHour);
+        public boolean watch(String base, String key, String token, boolean comments, boolean extras, String reportHour) {
+            return WatchJob.start(MainActivity.this, base, key, token, comments, extras, reportHour);
         }
 
         @JavascriptInterface
@@ -163,24 +164,15 @@ public class MainActivity extends Activity {
             WatchJob.stop(MainActivity.this);
         }
 
+        /** Dernier commentaire ou exercice ajouté (date), dernier bilan (jour) déjà signalé : « comment », « extra », « report ». */
         @JavascriptInterface
-        public double lastComment() {
-            return Notifier.prefs(MainActivity.this).getLong("comment", 0);
+        public String last(String kind) {
+            return Notifier.prefs(MainActivity.this).getString("last-" + kind, "");
         }
 
         @JavascriptInterface
-        public void setLastComment(double at) {
-            Notifier.prefs(MainActivity.this).edit().putLong("comment", (long) at).apply();
-        }
-
-        @JavascriptInterface
-        public String lastReport() {
-            return Notifier.prefs(MainActivity.this).getString("report", "");
-        }
-
-        @JavascriptInterface
-        public void setLastReport(String day) {
-            Notifier.prefs(MainActivity.this).edit().putString("report", day).apply();
+        public void setLast(String kind, String value) {
+            Notifier.prefs(MainActivity.this).edit().putString("last-" + kind, value).apply();
         }
 
         /** Un WebView ne sait pas télécharger un fichier créé par la page. */
