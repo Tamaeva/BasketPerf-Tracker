@@ -48,7 +48,10 @@ function weekPlan(data, p, monday) {
   return { days, quota: days.length ? Math.min(days.length, freeStep(p, days[days.length - 1]).per_week) : 0,
     placed: days.filter(d => data.sessions.some(s => s.program_id === p.id && s.day === d)) };
 }
+// exercice ajouté par le joueur lui-même : un jour précis, sans programme
+const isExtra = ex => !ex.program_id;
 function isPlanned(data, ex, day) {
+  if (isExtra(ex)) return isActive(ex, day);
   const p = data.programs.find(x => x.id === ex.program_id);
   return Boolean(p) && isActive(ex, day)
     && (covers(p.schedule, day) || (Boolean(freeStep(p, day)) && data.sessions.some(s => s.program_id === p.id && s.day === day)));
@@ -64,9 +67,9 @@ function unplacedOn(data, p, day) {
   const { days, quota, placed } = weekPlan(data, p, weekStart(day));
   return days[days.length - 1] === day ? Math.max(0, quota - placed.length) : 0;
 }
-// bilan d'une journée finie, pour prévenir l'entraîneur. Même calcul que day_report dans supabase.sql.
+// bilan d'une journée finie, pour prévenir l'entraîneur, sans les exercices ajoutés par le joueur. Même calcul que day_report dans supabase.sql.
 function dayReport(data, day) {
-  const list = dayList(data, day);
+  const list = dayList(data, day).filter(i => !isExtra(i.ex));
   return { planned: list.length, done: list.filter(i => i.entry?.done).length, unplaced: data.programs.reduce((n, p) => n + unplacedOn(data, p, day), 0) };
 }
 
@@ -83,7 +86,8 @@ function compute(data, from) {
   const days = [];
   // la série en cours se lit sur tout l'historique, le reste sur la période choisie
   for (let d = first; d <= now; d = addDays(d, 1)) {
-    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) }));
+    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) }))
+      .filter(i => !isExtra(i.ex) || i.entry?.done); // un ajout du joueur compte s'il est fait, jamais comme un manque
     if (d < now) for (const p of data.programs) {
       const exercises = data.exercises.filter(ex => ex.program_id === p.id && isActive(ex, d));
       for (let n = unplacedOn(data, p, d); n > 0; n--) all.push(...exercises.map(ex => ({ ex })));
@@ -123,10 +127,14 @@ function compute(data, from) {
     s.made += e.made; s.attempts += e.attempts;
   }
 
-  const perExercise = data.exercises.map(ex => {
-    const items = period.flatMap(d => d.items.filter(i => i.ex === ex));
-    const own = entries.filter(e => e.exercise_id === ex.id);
-    return { ex, planned: items.length, done: items.filter(i => i.entry?.done).length, rate: ratio(sum(own, e => e.made), sum(own, e => e.attempts)) };
+  // un exercice repris par le joueur compte avec l'original ; ses propres exercices se regroupent par nom
+  const groupOf = ex => isExtra(ex) ? ex.source_id || ex.type + ex.name.trim().toLowerCase() : ex.id;
+  const groups = new Map();
+  for (const ex of data.exercises) groups.set(groupOf(ex), [...(groups.get(groupOf(ex)) || []), ex]);
+  const perExercise = [...groups.values()].map(list => {
+    const items = period.flatMap(d => d.items.filter(i => list.includes(i.ex)));
+    const own = entries.filter(e => list.includes(e.ex));
+    return { ex: list.find(x => !isExtra(x)) || list[list.length - 1], planned: items.length, done: items.filter(i => i.entry?.done).length, rate: ratio(sum(own, e => e.made), sum(own, e => e.attempts)) };
   }).filter(r => r.planned);
 
   return {

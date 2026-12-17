@@ -3,7 +3,7 @@
 --
 -- Deux comptes au maximum ont accès aux données : un entraîneur et un joueur.
 --   entraîneur : programmes, exercices, démonstrations, objectifs, commentaires
---   joueur     : ses résultats, ses vidéos et son planning
+--   joueur     : ses résultats, ses vidéos, son planning et les exercices qu'il s'ajoute
 -- « Exercice fait » est calculé ici (entry_rules), jamais par le téléphone.
 
 -- ---------- tables ----------
@@ -56,6 +56,22 @@ alter table public.exercises drop constraint if exists demo_format;
 alter table public.exercises add constraint demo_format check (
   (demo_path is null or demo_path like 'demos/%') and
   (demo_youtube is null or demo_youtube ~ '^[A-Za-z0-9_-]{11}$') and demo_start >= 0);
+
+-- Exercice ajouté par le joueur à une de ses journées : sans programme, un seul jour.
+-- source_id : l'exercice de l'entraîneur repris (voir library), vide si le joueur l'a inventé.
+alter table public.exercises alter column program_id drop not null;
+alter table public.exercises add column if not exists source_id uuid;
+alter table public.exercises drop constraint if exists one_day_extra;
+alter table public.exercises add constraint one_day_extra check (program_id is not null or (until_day is not null and until_day = from_day));
+
+-- Tous les exercices donnés par l'entraîneur. La liste reste entière : un exercice ou un programme supprimé n'en sort pas.
+create table if not exists public.library (
+  exercise_id  uuid primary key,
+  program_id   uuid not null,
+  program_name text not null,
+  exercise     jsonb not null,
+  created_at   timestamptz not null default now()
+);
 
 create table if not exists public.entries (
   exercise_id uuid not null references public.exercises on delete cascade,
@@ -154,8 +170,37 @@ drop trigger if exists entry_rules on public.entries;
 create trigger entry_rules before insert or update on public.entries
   for each row execute function public.entry_rules();
 
+-- la liste se remplit toute seule, et suit les corrections de l'entraîneur
+create or replace function public.keep_exercise() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.library (exercise_id, program_id, program_name, exercise)
+  select new.id, p.id, p.name, jsonb_build_object('name', new.name, 'type', new.type, 'details', new.details, 'note', new.note, 'video_required', new.video_required,
+    'goal_text', new.goal_text, 'goal_pct', new.goal_pct, 'demo_youtube', new.demo_youtube, 'demo_start', new.demo_start)
+  from public.programs p where p.id = new.program_id
+  on conflict (exercise_id) do update set exercise = excluded.exercise;
+  return null;
+end $$;
+create or replace function public.keep_program_name() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  update public.library set program_name = new.name where program_id = new.id;
+  return null;
+end $$;
+revoke all on function public.keep_exercise(), public.keep_program_name() from public, anon, authenticated;
+drop trigger if exists keep_exercise on public.exercises;
+create trigger keep_exercise after insert or update on public.exercises
+  for each row when (new.program_id is not null) execute function public.keep_exercise();
+drop trigger if exists keep_program_name on public.programs;
+create trigger keep_program_name after update of name on public.programs
+  for each row execute function public.keep_program_name();
+-- exercices créés avant l'arrivée de cette liste
+update public.exercises x set name = x.name where x.program_id is not null and not exists (select 1 from public.library l where l.exercise_id = x.id);
+
 -- Notifications, application Android fermée : chaque téléphone garde un jeton secret. Il donne seulement
--- au joueur la date du dernier commentaire, à l'entraîneur le bilan chiffré d'une journée.
+-- au joueur la date du dernier commentaire, à l'entraîneur la date du dernier exercice ajouté et le bilan chiffré d'une journée.
 create table if not exists public.watchers (
   token      uuid primary key default gen_random_uuid(),
   user_id    uuid not null references auth.users on delete cascade,
@@ -188,8 +233,16 @@ as $$
   from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'player' where w.token = watcher
 $$;
 
+-- entraîneur : date du dernier exercice ajouté par le joueur, même principe
+create or replace function public.last_extra(watcher uuid) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select floor(extract(epoch from max(x.created_at)) * 1000) from public.exercises x where x.program_id is null), 0)::bigint
+  from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'coach' where w.token = watcher
+$$;
+
 -- entraîneur : {"planned": exercices prévus ce jour-là, "done": faits, "unplaced": séances de la semaine jamais placées}
--- Même calcul que dayReport dans stats.js. Rien si le jeton est inconnu.
+-- Les exercices ajoutés par le joueur n'y comptent pas. Même calcul que dayReport dans stats.js. Rien si le jeton est inconnu.
 create or replace function public.day_report(watcher uuid, on_day date) returns jsonb
 language sql stable security definer set search_path = ''
 as $$
@@ -199,10 +252,10 @@ as $$
   ), items as (
     select coalesce(n.done, false) as done
     from public.exercises x left join public.entries n on n.exercise_id = x.id and n.day = on_day
-    where n.day is not null or (on_day >= x.from_day and (x.until_day is null or on_day <= x.until_day) and exists (
+    where x.program_id is not null and (n.day is not null or (on_day >= x.from_day and (x.until_day is null or on_day <= x.until_day) and exists (
       select 1 from steps t where t.id = x.program_id and on_day between t.first and t.last and (
         t.days @> to_jsonb(extract(dow from on_day)::int)
-        or (t.per_week is not null and exists (select 1 from public.sessions z where z.program_id = t.id and z.day = on_day)))))
+        or (t.per_week is not null and exists (select 1 from public.sessions z where z.program_id = t.id and z.day = on_day))))))
   ), free_days as ( -- jours de la semaine où un programme « au choix » pouvait être placé
     select t.id, g.d, t.per_week, exists (select 1 from public.sessions z where z.program_id = t.id and z.day = g.d) as placed
     from steps t cross join lateral (select date_trunc('week', on_day::timestamp)::date + i as d from generate_series(0, 6) i) g
@@ -216,9 +269,9 @@ as $$
     'unplaced', (select coalesce(sum(missing), 0) from weeks))
   from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'coach' where w.token = watcher
 $$;
-revoke all on function public.start_watch(), public.stop_watch(uuid), public.last_comment(uuid), public.day_report(uuid, date) from public, anon, authenticated;
+revoke all on function public.start_watch(), public.stop_watch(uuid), public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date) from public, anon, authenticated;
 grant execute on function public.start_watch(), public.stop_watch(uuid) to authenticated;
-grant execute on function public.last_comment(uuid), public.day_report(uuid, date) to anon, authenticated;
+grant execute on function public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date) to anon, authenticated;
 
 -- ---------- droits ----------
 alter table public.profiles  enable row level security;
@@ -228,14 +281,16 @@ alter table public.entries   enable row level security;
 alter table public.comments  enable row level security;
 alter table public.goals     enable row level security;
 alter table public.sessions  enable row level security;
+alter table public.library   enable row level security; -- remplie par keep_exercise
 alter table public.watchers  enable row level security; -- aucun accès direct
 
-revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions, public.watchers
+revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions, public.library, public.watchers
   from anon, authenticated;
 grant select, insert on public.profiles to authenticated;
 grant update (name) on public.profiles to authenticated;
 grant select, insert, update, delete on public.programs, public.exercises, public.goals to authenticated;
 grant select, insert, update on public.entries to authenticated;
+grant select on public.library to authenticated;
 grant select, insert, delete on public.comments, public.sessions to authenticated;
 
 drop policy if exists "lire" on public.profiles;
@@ -251,15 +306,25 @@ create policy "changer son nom" on public.profiles for update to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals', 'sessions'] loop
+  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library'] loop
     execute format('drop policy if exists "lire" on public.%I', t);
     execute format('create policy "lire" on public.%I for select to authenticated using ((select public.my_role()) is not null)', t);
   end loop;
-  foreach t in array array['programs', 'exercises', 'comments', 'goals'] loop
+  foreach t in array array['programs', 'comments', 'goals'] loop
     execute format('drop policy if exists "entraîneur" on public.%I', t);
     execute format('create policy "entraîneur" on public.%I for all to authenticated using ((select public.my_role()) = ''coach'') with check ((select public.my_role()) = ''coach'')', t);
   end loop;
 end $$;
+
+drop policy if exists "entraîneur" on public.exercises;
+create policy "entraîneur" on public.exercises for all to authenticated
+  using ((select public.my_role()) = 'coach' and program_id is not null) with check ((select public.my_role()) = 'coach' and program_id is not null);
+drop policy if exists "joueur s'ajoute un exercice" on public.exercises;
+create policy "joueur s'ajoute un exercice" on public.exercises for insert to authenticated
+  with check ((select public.my_role()) = 'player' and program_id is null and demo_path is null);
+drop policy if exists "joueur retire son exercice" on public.exercises; -- tant qu'il n'a rien noté
+create policy "joueur retire son exercice" on public.exercises for delete to authenticated
+  using ((select public.my_role()) = 'player' and program_id is null and not exists (select 1 from public.entries n where n.exercise_id = exercises.id));
 
 drop policy if exists "joueur ajoute" on public.entries;
 create policy "joueur ajoute" on public.entries for insert to authenticated

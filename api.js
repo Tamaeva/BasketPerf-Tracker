@@ -2,7 +2,7 @@
 /* Accès aux données. Deux versions avec les mêmes fonctions :
    Cloud (Supabase, partagé entre l'entraîneur et le joueur) et Demo (exemple, dans ce navigateur). */
 
-const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals', 'sessions'];
+const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library'];
 const MAX_FILE = 50 * 1024 * 1024;
 const uuid = () => crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
@@ -116,21 +116,24 @@ class Cloud {
   // previous : données déjà connues, pour ne redemander que les résultats modifiés depuis
   async load(previous) {
     const last = previous?.entries.reduce((m, e) => e.updated_at > m ? e.updated_at : m, '');
-    const [profiles, programs, exercises, changed, comments, goals, sessions] = await Promise.all([
+    let outdated = false;
+    // tables ajoutées plus tard : l'application reste utilisable tant que supabase.sql n'a pas été relancé
+    const recent = (table, order) => this.rows(table, order).catch(e => { if (e.status !== 404) throw e; outdated = true; return []; });
+    const [profiles, programs, exercises, changed, comments, goals, sessions, library] = await Promise.all([
       this.rows('profiles', 'role.asc'),
       this.rows('programs', 'created_at.asc,id.asc'),
       this.rows('exercises', 'position.asc,id.asc'),
       this.rows('entries', 'day.asc,exercise_id.asc', last ? '&updated_at=gte.' + encodeURIComponent(last) : ''),
       this.rows('comments', 'created_at.asc,id.asc'),
       this.rows('goals', 'created_at.asc,id.asc'),
-      // table ajoutée plus tard : l'application reste utilisable tant que supabase.sql n'a pas été relancé
-      this.rows('sessions', 'day.asc,program_id.asc').then(r => { this.outdated = false; return r; },
-        e => { if (e.status !== 404) throw e; this.outdated = true; return []; }),
+      recent('sessions', 'day.asc,program_id.asc'),
+      recent('library', 'created_at.asc,exercise_id.asc'),
     ]);
+    this.outdated = outdated;
     const entries = new Map((last ? previous.entries : []).map(e => [e.exercise_id + e.day, e]));
     changed.forEach(e => entries.set(e.exercise_id + e.day, e));
     const known = new Set(exercises.map(e => e.id));
-    return { profiles, programs, exercises, comments, goals, sessions, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
+    return { profiles, programs, exercises, comments, goals, sessions, library, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
   }
   async put(table, row) {
     const onConflict = table === 'entries' ? 'exercise_id,day' : 'id';
@@ -189,6 +192,7 @@ class Demo {
     this.urls = new Map();
     this.data = store.get('bp-demo') || sampleData();
     this.data.sessions ||= []; // exemples enregistrés par une ancienne version
+    if (!this.data.library) { this.data.library = []; this.data.exercises.forEach(ex => this.keep(ex)); }
   }
   save() { if (!store.set('bp-demo', this.data)) throw new ApiError("Ce navigateur n'a plus de place.", 400); }
   async signOut() { store.drop('bp-demo-role'); }
@@ -201,8 +205,18 @@ class Demo {
     if (table === 'entries' && 'video_path' in row) saved.video_at = row.video_path ? new Date().toISOString() : null;
     Object.assign(saved, row);
     if (table === 'entries') saved.done = isDone(this.data.exercises.find(e => e.id === row.exercise_id), saved);
+    if (table === 'exercises') this.keep(saved);
+    if (table === 'programs') this.data.library.forEach(l => { if (l.program_id === saved.id) l.program_name = saved.name; });
     this.save();
     return { ...saved };
+  }
+  // liste de tous les exercices donnés par l'entraîneur (keep_exercise dans supabase.sql)
+  keep(ex) {
+    if (!ex.program_id) return;
+    const { name, type, details, note, video_required, goal_text, goal_pct, demo_youtube = null, demo_start = 0 } = ex, list = this.data.library;
+    let item = list.find(l => l.exercise_id === ex.id);
+    if (!item) list.push(item = { exercise_id: ex.id, program_id: ex.program_id, program_name: this.data.programs.find(p => p.id === ex.program_id).name });
+    item.exercise = { name, type, details, note, video_required, goal_text, goal_pct, demo_youtube, demo_start };
   }
   async rename(name) { this.data.profiles.find(p => p.role === this.role).name = name; this.save(); }
   async dropVideo(entry) {
@@ -218,7 +232,7 @@ class Demo {
   async remove(table, id) {
     const d = this.data;
     d[table] = d[table].filter(r => r.id !== id);
-    d.exercises = d.exercises.filter(e => d.programs.some(p => p.id === e.program_id));
+    d.exercises = d.exercises.filter(e => !e.program_id || d.programs.some(p => p.id === e.program_id));
     d.sessions = d.sessions.filter(s => d.programs.some(p => p.id === s.program_id));
     for (const t of ['entries', 'comments']) d[t] = d[t].filter(r => d.exercises.some(e => e.id === r.exercise_id));
     this.save();
