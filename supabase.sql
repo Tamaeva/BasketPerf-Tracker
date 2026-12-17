@@ -154,6 +154,38 @@ drop trigger if exists entry_rules on public.entries;
 create trigger entry_rules before insert or update on public.entries
   for each row execute function public.entry_rules();
 
+-- Nouveaux commentaires, application Android fermée : le téléphone du joueur garde un jeton secret
+-- qui donne seulement la date du dernier commentaire, jamais son contenu.
+create table if not exists public.watchers (
+  token      uuid primary key default gen_random_uuid(),
+  user_id    uuid not null references auth.users on delete cascade,
+  created_at timestamptz not null default now()
+);
+create or replace function public.watch_comments() returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare t uuid;
+begin
+  if public.my_role() is distinct from 'player' then raise exception 'réservé au joueur' using errcode = '42501'; end if;
+  -- cinq appareils au plus : les plus anciens jetons ne marchent plus
+  delete from public.watchers where token not in (select w.token from public.watchers w order by w.created_at desc limit 4);
+  insert into public.watchers (user_id) values (auth.uid()) returning token into t;
+  return t;
+end $$;
+create or replace function public.unwatch_comments(watcher uuid) returns void
+language sql security definer set search_path = ''
+as $$ delete from public.watchers where token = watcher and user_id = auth.uid() $$;
+-- date du dernier commentaire en millisecondes, 0 s'il n'y en a pas, rien si le jeton est inconnu
+create or replace function public.last_comment(watcher uuid) returns bigint
+language sql stable security definer set search_path = ''
+as $$
+  select coalesce((select floor(extract(epoch from max(c.created_at)) * 1000) from public.comments c), 0)::bigint
+  from public.watchers w where w.token = watcher
+$$;
+revoke all on function public.watch_comments(), public.unwatch_comments(uuid), public.last_comment(uuid) from public, anon, authenticated;
+grant execute on function public.watch_comments(), public.unwatch_comments(uuid) to authenticated;
+grant execute on function public.last_comment(uuid) to anon, authenticated;
+
 -- ---------- droits ----------
 alter table public.profiles  enable row level security;
 alter table public.programs  enable row level security;
@@ -162,8 +194,9 @@ alter table public.entries   enable row level security;
 alter table public.comments  enable row level security;
 alter table public.goals     enable row level security;
 alter table public.sessions  enable row level security;
+alter table public.watchers  enable row level security; -- aucun accès direct
 
-revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions
+revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions, public.watchers
   from anon, authenticated;
 grant select, insert on public.profiles to authenticated;
 grant update (name) on public.profiles to authenticated;

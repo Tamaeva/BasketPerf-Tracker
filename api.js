@@ -146,6 +146,7 @@ class Cloud {
     await this.call(`/rest/v1/entries?exercise_id=eq.${entry.exercise_id}&day=eq.${entry.day}`,
       this.json('PATCH', { video_path: null }, { Prefer: 'return=minimal' }));
   }
+  rpc(name, args = {}) { return this.call('/rest/v1/rpc/' + name, this.json('POST', args)); }
   // planning du joueur
   place(program_id, day) {
     return this.call('/rest/v1/sessions?on_conflict=program_id,day', this.json('POST', { program_id, day }, { Prefer: 'resolution=ignore-duplicates,return=minimal' }));

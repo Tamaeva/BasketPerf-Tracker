@@ -74,6 +74,7 @@ async function sync(first) {
     if (first) enter();
     else if (pendingRender && !busy()) render();
     header();
+    notifs.update();
   } catch (e) {
     if (api !== current || !current.signedIn) return;
     online = false;
@@ -98,12 +99,14 @@ function mergeEntry(d, ex, row) {
 
 let flushTimer, flushing;
 function saveCounters(ex, day, values) {
-  const entry = mergeEntry(data, ex, { exercise_id: ex.id, day, ...values });
+  const before = notifs.isFinished(ex.program_id, day), entry = mergeEntry(data, ex, { exercise_id: ex.id, day, ...values });
   outbox[keyOf(ex, day)] = { exercise_id: ex.id, day, ...Object.fromEntries(COUNTERS.map(k => [k, entry[k]])) };
   if (!api.demo && !store.set('bp-outbox', outbox)) toast("Ce téléphone n'a plus de place pour garder tes résultats hors connexion.");
   clearTimeout(flushTimer);
   flushTimer = setTimeout(() => flush().then(() => { online = true; header(); }, () => { online = false; header(); }), 800);
   header();
+  notifs.finished(ex.program_id, day, before);
+  notifs.update();
 }
 function flush() {
   flushing ||= sendOutbox().finally(() => { flushing = null; });
@@ -183,6 +186,7 @@ async function showClaim() {
 async function signOut() {
   if (Object.keys(outbox).length && !confirm('Des résultats ne sont pas encore envoyés et seront perdus. Te déconnecter quand même ?')) return;
   const leaving = api;
+  await notifs.stop();
   api = null; outbox = {};
   ['bp-outbox', 'bp-cache'].forEach(store.drop);
   await leaving.signOut();
@@ -292,7 +296,7 @@ function dayView(day) {
   const list = dayList(data, day), done = list.filter(i => i.entry?.done).length;
   const groups = data.programs.map(p => ({ p, items: list.filter(i => i.ex.program_id === p.id) })).filter(g => g.items.length);
   const out = [];
-  if (role === 'player' && day === today()) out.push(goalsPanel());
+  if (role === 'player' && day === today()) out.push(notifs.invite(), goalsPanel(), unreadPanel());
   if (role === 'coach') {
     const toSee = data.entries.filter(e => e.video_path && !data.comments.some(c => c.exercise_id === e.exercise_id && c.day === e.day)).sort((a, b) => a.day < b.day ? 1 : -1);
     if (toSee.length) out.push(el('section', { className: 'panel' }, el('h2', { textContent: `${plural(toSee.length, 'vidéo')} à commenter` }),
@@ -312,6 +316,16 @@ function dayView(day) {
       el('ul', { className: 'cards' }, items.map(i => exerciseCard(i.ex, i.entry, day))))));
   if (role === 'player' && day === today()) out.push(toPlacePanel(day));
   return out;
+}
+
+// commentaires pas encore lus, où qu'ils soient dans le calendrier
+function unreadPanel() {
+  const count = new Map();
+  for (const c of data.comments) count.set(c.exercise_id + '|' + c.day, (count.get(c.exercise_id + '|' + c.day) || 0) + 1);
+  const read = seen(), list = [...count].filter(([key, n]) => !read.includes(key + n)).map(([key]) => key.split('|')).sort((a, b) => a[1] < b[1] ? 1 : -1);
+  if (!list.length) return null;
+  return el('section', { className: 'panel' }, el('h2', { textContent: list.length > 1 ? 'Commentaires à lire' : 'Commentaire à lire' }),
+    el('ul', { className: 'links' }, list.slice(0, 5).map(([id, day]) => el('li', {}, el('a', { href: `#exo/${id}/${day}`, textContent: `${data.exercises.find(x => x.id === id)?.name}, ${shortDate(day)}` })))));
 }
 
 /* ---------- planning du joueur ---------- */
@@ -535,11 +549,13 @@ async function sendVideo(ex, day, blob) {
     await api.upload(path, blob, p => { up.progress = p; const bar = $('up-' + key); if (bar) bar.value = p; });
     const old = entryOf(data, ex, day)?.video_path;
     const saved = await api.put('entries', { exercise_id: ex.id, day, video_path: path, video_size: blob.size });
-    const entry = mergeEntry(data, ex, { exercise_id: ex.id, day, video_path: path, video_size: blob.size, video_at: saved.video_at });
+    const before = notifs.isFinished(ex.program_id, day), entry = mergeEntry(data, ex, { exercise_id: ex.id, day, video_path: path, video_size: blob.size, video_at: saved.video_at });
     if (!outbox[key]) Object.assign(entry, saved);
     uploads.delete(key);
     if (old) api.removeMedia([old]).catch(console.warn);
     toast(entry.done ? 'Vidéo envoyée, exercice terminé.' : 'Vidéo envoyée.');
+    notifs.finished(ex.program_id, day, before);
+    notifs.update();
   } catch (e) {
     console.error(e);
     up.error = errorText(e);
@@ -697,7 +713,7 @@ function programView(id) {
   return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Planning'),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) }),
       week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
-    p.note && el('p', { className: 'instruction', textContent: p.note }),
+    p.note && el('p', { className: 'instruction', textContent: p.note }), !coach && notifs.programToggle(p),
     list.length ? el('ol', { className: 'cards' }, list.map((ex, i) => el('li', { className: 'card' },
       el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}${ex.demo_path || ex.demo_youtube ? ', avec démonstration' : ''}` }),
         ex.type === 'panier' && el('span', { className: 'muted', textContent: zoneName(ex.details.x, ex.details.y) }), goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) })),
@@ -992,6 +1008,7 @@ function accountView() {
       e.preventDefault();
       if (name.value.trim() && await attempt(e.submitter, () => api.rename(name.value.trim()))) refresh('Prénom enregistré.');
     } }, field('Prénom', name), el('button', { className: 'btn', textContent: 'Enregistrer' })))];
+  if (role === 'player') out.push(notifs.panel());
   if (api.demo) out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: 'Démonstration' }), el('p', { className: 'muted', textContent: 'Ces données sont des exemples, sur cet appareil seulement.' }),
     el('div', { className: 'row' }, button(role === 'coach' ? 'Voir comme joueur' : 'Voir comme entraîneur', () => { store.set('bp-demo-role', role === 'coach' ? 'player' : 'coach'); go('jour'); start(); }, 'primary'),
       button('Remettre les exemples', () => { if (confirm('Effacer tes essais et remettre les exemples ?')) { store.drop('bp-demo'); start(); } }), button('Quitter la démonstration', signOut))));
@@ -1030,5 +1047,6 @@ window.appBack = () => {
 window.addEventListener('hashchange', () => { if (recordDialog.open) recordDialog.close(); if (dialog.open) closeDialog(); render(); });
 window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
-setInterval(() => { if (!document.hidden && role && !api?.demo) sync(); }, 30000);
+setInterval(() => { if (!document.hidden && role) api?.demo ? notifs.update() : sync(); }, 30000);
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.open) go(e.data.open); });
 start();
