@@ -49,6 +49,7 @@ async function start() {
     api.onSignedOut = () => { toast('Ta session a expiré. Reconnecte-toi.'); showLogin(); };
     data = store.get('bp-cache'); // derniers résultats connus, pour ouvrir l'application sans réseau
     if (data && data.owner !== api.userId) data = null;
+    if (data) data.sessions ||= []; // cache d'une ancienne version
     if (data) enter();
   }
   await sync(true);
@@ -374,7 +375,7 @@ function counterPanel(ex, day, onChange) {
       if (made > attempts) return toast('Il y a plus de paniers réussis que de lancers.');
       const now = value();
       // nombre fixé par l'entraîneur : jamais au-delà (un ancien résultat plus grand peut seulement baisser)
-      if (d.shots && attempts > d.shots && attempts >= now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : ton entraîneur a fixé ${plural(d.shots, 'lancer')}.`
+      if (d.shots && attempts > d.shots && attempts > now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : ton entraîneur a fixé ${plural(d.shots, 'lancer')}.`
         : `Ton entraîneur a fixé ${plural(d.shots, 'lancer')} : il t'en reste ${d.shots - now.attempts}.`);
       past.push({ made: now.made, attempts: now.attempts });
       set({ made: clamp(made), attempts: clamp(attempts) });
@@ -614,7 +615,7 @@ function planText(p) {
   const s = currentPlan(p);
   if (!s) return 'Aucun jour prévu';
   if (s.from === s.to) return 'Le ' + shortDate(s.from);
-  const days = s.days.length === 7 ? 'Tous les jours' : DAYS.filter(([n]) => s.days.includes(n)).map(([, t]) => t).join(', ');
+  const days = s.per_week ? `${plural(s.per_week, 'jour')} par semaine, ${role === 'coach' ? 'au choix du joueur' : 'à toi de choisir'}` : s.days.length === 7 ? 'Tous les jours' : DAYS.filter(([n]) => s.days.includes(n)).map(([, t]) => t).join(', ');
   return days + (s.from > today() ? `, à partir du ${shortDate(s.from)}` : '') + (s.to ? `, jusqu'au ${shortDate(s.to)}` : '');
 }
 const isOver = p => Boolean(p.archived_on) || (currentPlan(p)?.to || '9') < today();
@@ -711,17 +712,18 @@ function goalForm(g) {
 }
 
 function programForm(p) {
-  const plan = p && currentPlan(p), once = Boolean(plan) && plan.from === plan.to, mode = once ? 'once' : 'week';
+  const plan = p && currentPlan(p), once = Boolean(plan) && plan.from === plan.to, mode = once ? 'once' : plan?.per_week ? 'count' : 'week';
   const onceBox = field('Jour', el('input', { type: 'date', name: 'date', value: once ? plan.from : today() }));
-  const weekBox = el('div', { className: 'stack' }, el('fieldset', {}, el('legend', { textContent: "Jours d'entraînement" }),
-    el('div', { className: 'days' }, DAYS.map(([n, t]) => el('label', {}, el('input', { type: 'checkbox', name: 'days', value: n, checked: Boolean(plan && !once && plan.days.includes(n)) }), el('span', { textContent: t }))))),
-  el('div', { className: 'pair' }, field('Début', el('input', { type: 'date', name: 'from', value: plan && !once ? plan.from : today() })), field('Fin (facultatif)', el('input', { type: 'date', name: 'to', value: plan && !once && plan.to || '' }))));
-  const toggle = v => { onceBox.hidden = v !== 'once'; weekBox.hidden = v !== 'week'; };
+  const weekBox = el('fieldset', {}, el('legend', { textContent: "Jours d'entraînement" }),
+    el('div', { className: 'days' }, DAYS.map(([n, t]) => el('label', {}, el('input', { type: 'checkbox', name: 'days', value: n, checked: Boolean(plan && !once && plan.days.includes(n)) }), el('span', { textContent: t })))));
+  const countBox = field('Jours par semaine', numberInput('per_week', { min: 1, max: 7, value: plan?.per_week ?? 3 }), 'Le joueur choisit lui-même ces jours dans son planning.');
+  const rangeBox = el('div', { className: 'pair' }, field('Début', el('input', { type: 'date', name: 'from', value: plan && !once ? plan.from : today() })), field('Fin (facultatif)', el('input', { type: 'date', name: 'to', value: plan && !once && plan.to || '' })));
+  const toggle = v => { onceBox.hidden = v !== 'once'; weekBox.hidden = v !== 'week'; countBox.hidden = v !== 'count'; rangeBox.hidden = v === 'once'; };
   toggle(mode);
   const used = Boolean(p) && data.entries.some(e => data.exercises.some(x => x.id === e.exercise_id && x.program_id === p.id));
   formDialog(p ? 'Modifier le programme' : 'Nouveau programme', [
     field('Nom', el('input', { name: 'name', maxLength: 80, value: p?.name || '', placeholder: 'Adresse' })),
-    choice('mode', [['week', 'Chaque semaine'], ['once', 'Un seul jour']], mode, e => toggle(e.target.value)), weekBox, onceBox,
+    choice('mode', [['week', 'Jours fixes'], ['count', 'Nombre de jours'], ['once', 'Un seul jour']], mode, e => toggle(e.target.value)), weekBox, countBox, rangeBox, onceBox,
     field('Consigne générale (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: p?.note || '' })),
   ], async f => {
     if (!textOf(f, 'name')) refuse('Donne un nom au programme.');
@@ -730,12 +732,12 @@ function programForm(p) {
       const d = textOf(f, 'date') || refuse('Choisis le jour.');
       next = { from: d, to: d, days: ALL_DAYS };
     } else {
-      const days = f.getAll('days').map(Number).sort();
-      if (!days.length) refuse("Choisis au moins un jour d'entraînement.");
-      next = { from: textOf(f, 'from') || refuse('Choisis la date de début.'), to: textOf(f, 'to') || null, days };
+      const count = f.get('mode') === 'count', days = count ? [] : f.getAll('days').map(Number).sort();
+      if (!count && !days.length) refuse("Choisis au moins un jour d'entraînement.");
+      next = { from: textOf(f, 'from') || refuse('Choisis la date de début.'), to: textOf(f, 'to') || null, days, ...(count && { per_week: wholeOf(f, 'per_week', 1, 'Jours par semaine', 7) }) };
       if (next.to && next.to <= next.from) refuse('La fin doit être après le début.');
     }
-    const same = plan && JSON.stringify([plan.from, plan.to, plan.days]) === JSON.stringify([next.from, next.to, next.days]);
+    const steps = s => JSON.stringify([s.from, s.to, s.days, s.per_week || null]), same = plan && steps(plan) === steps(next);
     const id = p?.id || uuid();
     await api.put('programs', { ...p, id, name: textOf(f, 'name'), note: textOf(f, 'note'), archived_on: same ? p.archived_on : null, schedule: same ? p.schedule : replan(p?.schedule || [], next) });
     return 'programme/' + id;

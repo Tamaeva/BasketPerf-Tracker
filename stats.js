@@ -36,10 +36,22 @@ const dayName = iso => {
 };
 
 /* ---------- planning ---------- */
-const covers = (schedule, day) => schedule.some(s => day >= s.from && (!s.to || day <= s.to) && s.days.includes(asDate(day).getDay()));
+const weekStart = day => addDays(day, -((asDate(day).getDay() + 6) % 7)); // lundi
+const weekDays = monday => [0, 1, 2, 3, 4, 5, 6].map(n => addDays(monday, n));
+const inStep = (s, day) => day >= s.from && (!s.to || day <= s.to);
+const covers = (schedule, day) => schedule.some(s => inStep(s, day) && s.days.includes(asDate(day).getDay()));
+// programme dont le joueur choisit les jours : ce qui est demandé et placé dans la semaine
+const freeStep = (p, day) => p.schedule.find(s => s.per_week && inStep(s, day));
+function weekPlan(data, p, monday) {
+  const days = weekDays(monday).filter(d => freeStep(p, d));
+  return { days, quota: days.length ? Math.min(days.length, freeStep(p, days[days.length - 1]).per_week) : 0,
+    placed: days.filter(d => data.sessions.some(s => s.program_id === p.id && s.day === d)) };
+}
+const isActive = (ex, day) => day >= ex.from_day && (!ex.until_day || day <= ex.until_day);
 function isPlanned(data, ex, day) {
   const p = data.programs.find(x => x.id === ex.program_id);
-  return Boolean(p) && day >= ex.from_day && (!ex.until_day || day <= ex.until_day) && covers(p.schedule, day);
+  return Boolean(p) && isActive(ex, day)
+    && (covers(p.schedule, day) || (Boolean(freeStep(p, day)) && data.sessions.some(s => s.program_id === p.id && s.day === day)));
 }
 const entryOf = (data, ex, day) => data.entries.find(e => e.exercise_id === ex.id && e.day === day);
 // ce qu'il y a à faire un jour donné, plus ce qui a déjà été enregistré ce jour-là
@@ -57,10 +69,20 @@ function compute(data, from) {
   const starts = data.programs.flatMap(p => p.schedule.map(s => s.from)).concat(data.entries.map(e => e.day));
   const first = starts.length ? starts.reduce((a, b) => a < b ? a : b) : now;
   const begin = !from || first > from ? first : from;
+  // semaine finie avec des séances jamais placées : elles comptent comme manquées le dernier jour
+  const unplaced = new Map();
+  for (const p of data.programs.filter(p => p.schedule.some(s => s.per_week))) {
+    for (let w = weekStart(first); w <= now; w = addDays(w, 7)) {
+      const { days, quota, placed } = weekPlan(data, p, w), last = days[days.length - 1];
+      if (!quota || last >= now) continue;
+      const exercises = data.exercises.filter(ex => ex.program_id === p.id && isActive(ex, last));
+      for (let n = placed.length; n < quota; n++) unplaced.set(last, [...unplaced.get(last) || [], ...exercises.map(ex => ({ ex }))]);
+    }
+  }
   const days = [];
   // la série en cours se lit sur tout l'historique, le reste sur la période choisie
   for (let d = first; d <= now; d = addDays(d, 1)) {
-    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) }));
+    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) })).concat(unplaced.get(d) || []);
     const items = d < now ? all : all.filter(i => i.entry?.done); // la journée en cours ne compte pas contre le joueur
     days.push({ day: d, planned: items.length, done: items.filter(i => i.entry?.done).length, items, total: all.length });
   }
@@ -75,7 +97,7 @@ function compute(data, from) {
   const shots = entries.filter(e => e.ex.type === 'panier' && e.attempts);
 
   const span = period.length, size = span <= 14 ? 'day' : span <= 190 ? 'week' : 'month';
-  const bucketOf = d => size === 'day' ? d : size === 'month' ? d.slice(0, 7) + '-01' : addDays(d, -((asDate(d).getDay() + 6) % 7));
+  const bucketOf = d => size === 'day' ? d : size === 'month' ? d.slice(0, 7) + '-01' : weekStart(d);
   const buckets = new Map();
   for (const d of period) {
     const k = bucketOf(d.day);

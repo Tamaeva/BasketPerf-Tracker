@@ -3,7 +3,7 @@
 --
 -- Deux comptes au maximum ont accès aux données : un entraîneur et un joueur.
 --   entraîneur : programmes, exercices, démonstrations, objectifs, commentaires
---   joueur     : ses résultats et ses vidéos
+--   joueur     : ses résultats, ses vidéos et son planning
 -- « Exercice fait » est calculé ici (entry_rules), jamais par le téléphone.
 
 -- ---------- tables ----------
@@ -17,7 +17,8 @@ create table if not exists public.programs (
   id          uuid primary key default gen_random_uuid(),
   name        text not null check (char_length(name) between 1 and 80),
   note        text not null default '',
-  -- [{"from":"2026-01-05","to":null,"days":[1,3,5]}] ; jours : 0 = dimanche
+  -- jours fixes    : [{"from":"2026-01-05","to":null,"days":[1,3,5]}] ; 0 = dimanche
+  -- jours au choix : [{"from":"2026-01-05","to":null,"days":[],"per_week":3}] ; placés par le joueur (sessions)
   schedule    jsonb not null default '[]',
   archived_on date,
   created_at  timestamptz not null default now()
@@ -96,6 +97,13 @@ create table if not exists public.goals (
   created_at  timestamptz not null default now()
 );
 
+-- planning du joueur : les jours qu'il choisit pour les programmes sans jours fixes
+create table if not exists public.sessions (
+  program_id uuid not null references public.programs on delete cascade,
+  day        date not null,
+  primary key (program_id, day)
+);
+
 -- ---------- fonctions ----------
 create or replace function public.my_role() returns text
 language sql stable security definer set search_path = ''
@@ -153,14 +161,15 @@ alter table public.exercises enable row level security;
 alter table public.entries   enable row level security;
 alter table public.comments  enable row level security;
 alter table public.goals     enable row level security;
+alter table public.sessions  enable row level security;
 
-revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals
+revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions
   from anon, authenticated;
 grant select, insert on public.profiles to authenticated;
 grant update (name) on public.profiles to authenticated;
 grant select, insert, update, delete on public.programs, public.exercises, public.goals to authenticated;
 grant select, insert, update on public.entries to authenticated;
-grant select, insert, delete on public.comments to authenticated;
+grant select, insert, delete on public.comments, public.sessions to authenticated;
 
 drop policy if exists "lire" on public.profiles;
 create policy "lire" on public.profiles for select to authenticated
@@ -175,7 +184,7 @@ create policy "changer son nom" on public.profiles for update to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals'] loop
+  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals', 'sessions'] loop
     execute format('drop policy if exists "lire" on public.%I', t);
     execute format('create policy "lire" on public.%I for select to authenticated using ((select public.my_role()) is not null)', t);
   end loop;
@@ -191,6 +200,10 @@ create policy "joueur ajoute" on public.entries for insert to authenticated
 drop policy if exists "modifier" on public.entries; -- limité pour l'entraîneur par entry_rules
 create policy "modifier" on public.entries for update to authenticated
   using ((select public.my_role()) is not null) with check ((select public.my_role()) is not null);
+
+drop policy if exists "joueur planifie" on public.sessions;
+create policy "joueur planifie" on public.sessions for all to authenticated
+  using ((select public.my_role()) = 'player') with check ((select public.my_role()) = 'player');
 
 -- ---------- vidéos et messages audio (privés, 50 Mo par fichier) ----------
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

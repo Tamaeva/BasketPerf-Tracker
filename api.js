@@ -2,7 +2,7 @@
 /* Accès aux données. Deux versions avec les mêmes fonctions :
    Cloud (Supabase, partagé entre l'entraîneur et le joueur) et Demo (exemple, dans ce navigateur). */
 
-const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals'];
+const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals', 'sessions'];
 const MAX_FILE = 50 * 1024 * 1024;
 const uuid = () => crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
@@ -116,18 +116,21 @@ class Cloud {
   // previous : données déjà connues, pour ne redemander que les résultats modifiés depuis
   async load(previous) {
     const last = previous?.entries.reduce((m, e) => e.updated_at > m ? e.updated_at : m, '');
-    const [profiles, programs, exercises, changed, comments, goals] = await Promise.all([
+    const [profiles, programs, exercises, changed, comments, goals, sessions] = await Promise.all([
       this.rows('profiles', 'role.asc'),
       this.rows('programs', 'created_at.asc,id.asc'),
       this.rows('exercises', 'position.asc,id.asc'),
       this.rows('entries', 'day.asc,exercise_id.asc', last ? '&updated_at=gte.' + encodeURIComponent(last) : ''),
       this.rows('comments', 'created_at.asc,id.asc'),
       this.rows('goals', 'created_at.asc,id.asc'),
+      // table ajoutée plus tard : l'application reste utilisable tant que supabase.sql n'a pas été relancé
+      this.rows('sessions', 'day.asc,program_id.asc').then(r => { this.outdated = false; return r; },
+        e => { if (e.status !== 404) throw e; this.outdated = true; return []; }),
     ]);
     const entries = new Map((last ? previous.entries : []).map(e => [e.exercise_id + e.day, e]));
     changed.forEach(e => entries.set(e.exercise_id + e.day, e));
     const known = new Set(exercises.map(e => e.id));
-    return { profiles, programs, exercises, comments, goals, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
+    return { profiles, programs, exercises, comments, goals, sessions, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
   }
   async put(table, row) {
     const onConflict = table === 'entries' ? 'exercise_id,day' : 'id';
@@ -143,6 +146,11 @@ class Cloud {
     await this.call(`/rest/v1/entries?exercise_id=eq.${entry.exercise_id}&day=eq.${entry.day}`,
       this.json('PATCH', { video_path: null }, { Prefer: 'return=minimal' }));
   }
+  // planning du joueur
+  place(program_id, day) {
+    return this.call('/rest/v1/sessions?on_conflict=program_id,day', this.json('POST', { program_id, day }, { Prefer: 'resolution=ignore-duplicates,return=minimal' }));
+  }
+  unplace(program_id, day) { return this.call(`/rest/v1/sessions?program_id=eq.${program_id}&day=eq.${day}`, { method: 'DELETE' }); }
   remove(table, id) { return this.call(`/rest/v1/${table}?id=eq.${id}`, { method: 'DELETE' }); }
 
   async upload(path, blob, onProgress) {
@@ -179,6 +187,7 @@ class Demo {
     this.userId = role;
     this.urls = new Map();
     this.data = store.get('bp-demo') || sampleData();
+    this.data.sessions ||= []; // exemples enregistrés par une ancienne version
   }
   save() { if (!store.set('bp-demo', this.data)) throw new ApiError("Ce navigateur n'a plus de place.", 400); }
   async signOut() { store.drop('bp-demo-role'); }
@@ -200,10 +209,16 @@ class Demo {
     Object.assign(this.data.entries.find(e => e.exercise_id === entry.exercise_id && e.day === entry.day), { video_path: null, video_size: 0 });
     this.save();
   }
+  async unplace(program_id, day) {
+    this.data.sessions = this.data.sessions.filter(s => s.program_id !== program_id || s.day !== day);
+    this.save();
+  }
+  async place(program_id, day) { await this.unplace(program_id, day); this.data.sessions.push({ program_id, day }); this.save(); }
   async remove(table, id) {
     const d = this.data;
     d[table] = d[table].filter(r => r.id !== id);
     d.exercises = d.exercises.filter(e => d.programs.some(p => p.id === e.program_id));
+    d.sessions = d.sessions.filter(s => d.programs.some(p => p.id === s.program_id));
     for (const t of ['entries', 'comments']) d[t] = d[t].filter(r => d.exercises.some(e => e.id === r.exercise_id));
     this.save();
   }
@@ -244,7 +259,7 @@ function sampleData() {
   const start = day(-62);
   const programs = [
     { id: 'p1', name: 'Adresse et maniement', note: 'Échauffe-toi 5 minutes avant de commencer.', schedule: [{ from: start, to: null, days: [0, 1, 2, 3, 4, 5, 6] }] },
-    { id: 'p2', name: 'Physique', note: '', schedule: [{ from: start, to: null, days: [1, 3, 5] }] },
+    { id: 'p2', name: 'Physique', note: '', schedule: [{ from: start, to: null, days: [], per_week: 3 }] },
   ].map(p => ({ ...EMPTY.programs, ...p }));
   const base = { note: '', video_required: false, goal_text: '', goal_pct: null, goal_deadline: null, from_day: start, until_day: null };
   const exercises = [
@@ -276,6 +291,7 @@ function sampleData() {
   return {
     profiles: [{ role: 'coach', user_id: 'coach', name: 'Coach' }, { role: 'player', user_id: 'player', name: 'Joueur' }],
     programs, exercises, entries,
+    sessions: Array.from({ length: 62 }, (_, n) => day(n - 62)).filter(d => [1, 3, 5].includes(asDate(d).getDay())).map(d => ({ program_id: 'p2', day: d })),
     comments: [{ ...EMPTY.comments, id: 'c1', exercise_id: 'e1', day: last.day, body: 'Bonne séance. Termine ton geste, le poignet doit rester cassé après le lâcher.', created_at: last.day + 'T20:00:00Z' }],
     goals: [{ ...EMPTY.goals, id: 'g1', title: 'Passer à 45 % à 3 points', note: 'Le volume avant la vitesse.', deadline: day(21) }],
   };
