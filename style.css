@@ -22,6 +22,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;padding-bottom:88
 
 .btn,select,input{font:inherit;color:inherit;min-height:44px;border-radius:8px}
 .btn{padding:0 16px;border:1px solid var(--field);background:transparent;font-weight:600;cursor:pointer;white-space:nowrap}
+a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .btn:hover{border-color:var(--ink)}
 .btn:disabled{opacity:.5;cursor:default}
 .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}

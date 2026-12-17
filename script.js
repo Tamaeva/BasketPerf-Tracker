@@ -324,9 +324,15 @@ function toast(text, undo) {
 }
 
 /* ---------- sauvegarde ---------- */
+const app = window.BasketPerfApp; // présent uniquement dans l'application Android
+$('install').hidden = Boolean(app);
+$('where').textContent = app ? 'cette application' : 'ce navigateur';
+
 $('export').onclick = () => {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(matches, null, 2)], { type: 'application/json' }));
-  const a = el('a', { href: url, download: `basketperf-${today()}.json` });
+  const name = `basketperf-${today()}.json`, text = JSON.stringify(matches, null, 2);
+  if (app) return app.save(name, text);
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const a = el('a', { href: url, download: name });
   document.body.append(a);
   a.click();
   a.remove();

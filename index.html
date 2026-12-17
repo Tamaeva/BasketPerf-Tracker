@@ -11,7 +11,7 @@
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Semi+Condensed:wght@600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -82,8 +82,13 @@
     </section>
   </div>
 
+  <section class="backup" id="install">
+    <p>BasketPerf Tracker existe aussi en application Android, utilisable sans connexion. Ouvre le fichier téléchargé, puis autorise l'installation. Pour y retrouver tes matchs, exporte-les d'ici et importe-les dans l'application.</p>
+    <a class="btn" href="BasketPerf-Tracker.apk" download>Installer sur Android</a>
+  </section>
+
   <section class="backup">
-    <p>Tes matchs sont enregistrés dans ce navigateur uniquement. Exporte-les pour en garder une copie ou changer d'appareil.</p>
+    <p>Tes matchs sont enregistrés dans <span id="where">ce navigateur</span> uniquement. Exporte-les pour en garder une copie ou changer d'appareil.</p>
     <div>
       <button class="btn" id="export">Exporter</button>
       <button class="btn" id="import">Importer</button>
