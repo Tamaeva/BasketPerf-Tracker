@@ -337,9 +337,10 @@ function newExtrasPanel() {
 
 /* ---------- le joueur s'ajoute un exercice ---------- */
 function extraDialog(day) {
-  // le même exercice donné dans plusieurs programmes n'apparaît qu'une fois, dans le plus récent
-  const groups = new Map(), known = new Set();
-  for (const l of [...data.library].reverse()) {
+  // le même exercice donné dans plusieurs programmes n'apparaît qu'une fois : en cours d'abord, puis le plus récent
+  const groups = new Map(), known = new Set(), current = l => data.exercises.some(x => x.id === l.exercise_id && (!x.until_day || x.until_day >= today())) && data.programs.some(p => p.id === l.program_id && !isOver(p));
+  const recent = [...data.library].reverse();
+  for (const l of [...recent.filter(current), ...recent.filter(l => !current(l))]) {
     const key = JSON.stringify([l.exercise.name.trim().toLowerCase(), l.exercise.type, target(l.exercise), l.exercise.type === 'panier' ? zoneName(l.exercise.details.x, l.exercise.details.y) : l.exercise.details.distance]);
     if (known.has(key)) continue;
     known.add(key);
