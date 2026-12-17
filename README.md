@@ -10,7 +10,7 @@ Un programme a des jours fixes, un nombre de jours par semaine que le joueur pla
 
 Pour les paniers, le nombre de lancers fixé par l'entraîneur ne peut pas être dépassé. Sans nombre, le joueur tire autant qu'il veut et coche « J'ai fini mes lancers ».
 
-Le joueur peut recevoir des notifications : programme terminé, rappel les jours d'entraînement, commentaire de l'entraîneur. Application Android fermée, les rappels arrivent à l'heure choisie et les commentaires sont cherchés toutes les 15 minutes environ. Sur le site, les notifications n'arrivent que si la page est ouverte.
+Le joueur peut recevoir des notifications : programme terminé, rappel les jours d'entraînement, commentaire de l'entraîneur. L'entraîneur est prévenu le lendemain matin d'un entraînement manqué ou incomplet. Application Android fermée, les rappels arrivent à l'heure choisie ; les commentaires et le bilan de la veille sont cherchés toutes les 15 minutes environ. Sur le site, les notifications n'arrivent que si la page est ouverte.
 
 Un exercice est fait quand la quantité demandée est atteinte et, si elle est obligatoire, quand la vidéo est envoyée.
 
@@ -22,7 +22,7 @@ Pour la mise en service, voir [INSTALLATION.md](INSTALLATION.md). Tant que `conf
 | `config.js` | adresse du serveur |
 | `api.js` | accès aux données, démonstration |
 | `stats.js` | planning, calculs, terrain, graphiques |
-| `notifs.js`, `sw.js` | notifications du joueur ; `sw.js` sert seulement sur le site |
+| `notifs.js`, `sw.js` | notifications ; `sw.js` sert seulement sur le site |
 | `app.js` | écrans de l'entraîneur et du joueur |
 | `supabase.sql` | base de données et règles d'accès |
 | `matchs.*` | stats de match, gardées sur l'appareil |

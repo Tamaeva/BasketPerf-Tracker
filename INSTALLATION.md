@@ -53,7 +53,7 @@ Si l'application avertit que les inscriptions sont encore ouvertes, reviens à l
 1. L'entraîneur crée un programme pour aujourd'hui, avec un exercice à vidéo obligatoire.
 2. Le joueur le voit apparaître en moins d'une minute, note ses lancers et envoie une courte vidéo : l'exercice passe à « Fait ».
 3. L'entraîneur regarde la vidéo et envoie un commentaire audio, que le joueur peut écouter.
-4. Sur son téléphone, le joueur ouvre **Compte > Activer les notifications**. Si elles n'arrivent pas quand l'application est fermée, retire BasketPerf de l'économie de batterie dans les réglages Android.
+4. Sur son téléphone, chacun ouvre **Compte > Activer les notifications**. Si elles n'arrivent pas quand l'application est fermée, retire BasketPerf de l'économie de batterie dans les réglages Android.
 
 ## Limites de l'offre gratuite (vérifiées en décembre 2026)
 
