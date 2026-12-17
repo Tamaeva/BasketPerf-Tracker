@@ -2,7 +2,7 @@
 -- À coller dans Supabase > SQL Editor, puis « Run ». Peut être relancé sans perte.
 --
 -- Deux comptes au maximum ont accès aux données : un entraîneur et un joueur.
---   entraîneur : programmes, exercices, objectifs, commentaires
+--   entraîneur : programmes, exercices, démonstrations, objectifs, commentaires
 --   joueur     : ses résultats et ses vidéos
 -- « Exercice fait » est calculé ici (entry_rules), jamais par le téléphone.
 
@@ -43,6 +43,18 @@ create table if not exists public.exercises (
   created_at     timestamptz not null default now()
 );
 create index if not exists exercises_program on public.exercises (program_id);
+
+-- Démonstration de l'entraîneur : une vidéo envoyée OU une vidéo YouTube (ajoutée après la première version)
+alter table public.exercises add column if not exists demo_path    text;
+alter table public.exercises add column if not exists demo_size    bigint not null default 0;
+alter table public.exercises add column if not exists demo_youtube text;                        -- identifiant, pas le lien
+alter table public.exercises add column if not exists demo_start   integer not null default 0;  -- début, en secondes
+alter table public.exercises drop constraint if exists one_demo;
+alter table public.exercises add constraint one_demo check (demo_path is null or demo_youtube is null);
+alter table public.exercises drop constraint if exists demo_format;
+alter table public.exercises add constraint demo_format check (
+  (demo_path is null or demo_path like 'demos/%') and
+  (demo_youtube is null or demo_youtube ~ '^[A-Za-z0-9_-]{11}$') and demo_start >= 0);
 
 create table if not exists public.entries (
   exercise_id uuid not null references public.exercises on delete cascade,
@@ -191,7 +203,7 @@ drop policy if exists "basketperf envoyer" on storage.objects;
 create policy "basketperf envoyer" on storage.objects for insert to authenticated
   with check (bucket_id = 'media' and (
     ((select public.my_role()) = 'player' and name like 'videos/%') or
-    ((select public.my_role()) = 'coach' and name like 'audios/%')));
+    ((select public.my_role()) = 'coach' and (name like 'audios/%' or name like 'demos/%'))));
 drop policy if exists "basketperf supprimer" on storage.objects;
 create policy "basketperf supprimer" on storage.objects for delete to authenticated
   using (bucket_id = 'media' and (
