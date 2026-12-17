@@ -16,6 +16,7 @@ const go = hash => { location.hash = hash; };
 const validDay = day => /^\d{4}-\d{2}-\d{2}$/.test(day || '') && !isNaN(asDate(day));
 const COUNTERS = ['made', 'attempts', 'reps_out', 'reps_back', 'amount', 'checked'];
 const TYPES = { panier: 'Panier', dribble: 'Dribble', autre: 'Autre' };
+const playerName = () => data.profiles.find(p => p.role === 'player')?.name || 'le joueur';
 const typeName = ex => ex.type === 'autre' ? ex.details.label || 'Autre' : TYPES[ex.type];
 
 let toastTimer;
@@ -49,7 +50,7 @@ async function start() {
     api.onSignedOut = () => { toast('Ta session a expiré. Reconnecte-toi.'); showLogin(); };
     data = store.get('bp-cache'); // derniers résultats connus, pour ouvrir l'application sans réseau
     if (data && data.owner !== api.userId) data = null;
-    if (data) data.sessions ||= []; // cache d'une ancienne version
+    if (data) { data.sessions ||= []; data.library ||= []; } // cache d'une ancienne version
     if (data) enter();
   }
   await sync(true);
@@ -260,6 +261,10 @@ function statusText(ex, entry) {
   return part >= 1 && ex.video_required ? 'Vidéo à ajouter' : part > 0 || started || entry?.video_at ? 'En cours' : 'À faire';
 }
 const seen = () => store.get('bp-seen') || [];
+const markSeen = key => { if (!seen().includes(key)) store.set('bp-seen', [...seen(), key].slice(-300)); };
+// un exercice repris par le joueur montre la démonstration de l'original, tant qu'il existe
+const demoOf = ex => ex.source_id && data.exercises.find(x => x.id === ex.source_id) || ex;
+const hasDemo = ex => Boolean(demoOf(ex).demo_path || demoOf(ex).demo_youtube);
 
 function exerciseCard(ex, entry, day) {
   const p = progress(ex, entry), bar = el('i');
@@ -271,7 +276,7 @@ function exerciseCard(ex, entry, day) {
     el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${p.text}` }),
       goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) }),
       !p.free && el('span', { className: 'meter' }, bar)),
-    el('span', { className: 'state' }, statusText(ex, entry), (ex.demo_path || ex.demo_youtube) && el('small', { textContent: 'Démonstration' }), ex.video_required && !entry?.video_at && el('small', { textContent: 'Vidéo obligatoire' }),
+    el('span', { className: 'state' }, statusText(ex, entry), hasDemo(ex) && el('small', { textContent: 'Démonstration' }), ex.video_required && !entry?.video_at && el('small', { textContent: 'Vidéo obligatoire' }),
       entry?.video_path && el('small', { textContent: 'Vidéo ajoutée' }),
       news > 0 && el('small', { className: unseen ? 'new' : '', textContent: unseen ? 'Nouveau commentaire' : plural(news, 'commentaire') }))));
 }
@@ -295,10 +300,10 @@ function goalsPanel() {
 function dayView(day) {
   const list = dayList(data, day), done = list.filter(i => i.entry?.done).length;
   const groups = data.programs.map(p => ({ p, items: list.filter(i => i.ex.program_id === p.id) })).filter(g => g.items.length);
-  const out = [];
+  const extras = list.filter(i => isExtra(i.ex)), out = [];
   if (role === 'player' && day === today()) out.push(notifs.invite(), goalsPanel(), unreadPanel());
   if (role === 'coach') {
-    if (day === today()) out.push(notifs.invite());
+    if (day === today()) out.push(notifs.invite(), newExtrasPanel());
     const toSee = data.entries.filter(e => e.video_path && !data.comments.some(c => c.exercise_id === e.exercise_id && c.day === e.day)).sort((a, b) => a.day < b.day ? 1 : -1);
     if (toSee.length) out.push(el('section', { className: 'panel' }, el('h2', { textContent: `${plural(toSee.length, 'vidéo')} à commenter` }),
       el('ul', { className: 'links' }, toSee.slice(0, 5).map(e => el('li', {}, el('a', { href: `#exo/${e.exercise_id}/${e.day}`, textContent: `${data.exercises.find(x => x.id === e.exercise_id).name}, ${shortDate(e.day)}` }))))));
@@ -309,15 +314,65 @@ function dayView(day) {
     el('a', { className: 'btn', href: '#jour/' + addDays(day, 1), 'aria-label': 'Jour suivant', textContent: '›' })));
   if (!list.length) out.push(el('section', { className: 'empty' }, el('h2', { textContent: 'Rien de prévu ce jour-là' }),
     role === 'coach' ? [el('p', { textContent: 'Ajoute des exercices dans un programme pour remplir cette journée.' }), el('a', { className: 'btn primary', href: '#programmes', textContent: 'Voir les programmes' })]
-      : [el('p', { textContent: 'Place tes séances dans ton planning, ou regarde un autre jour avec les flèches.' }), el('a', { className: 'btn', href: '#planning/' + day, textContent: 'Voir mon planning' })]));
+      : [el('p', { textContent: 'Place tes séances dans ton planning, ou ajoute toi-même un exercice à cette journée.' }), el('a', { className: 'btn', href: '#planning/' + day, textContent: 'Voir mon planning' })]));
   else out.push(
     el('p', { className: 'count' }, el('b', { textContent: `${done} sur ${list.length}` }), list.length >= 2 ? ' exercices faits' : ' exercice fait'),
     ...groups.map(({ p, items }) => el('section', { className: 'group' },
       el('h3', {}, el('a', { href: '#programme/' + p.id, textContent: p.name + ' ›' })), p.note && el('p', { className: 'instruction', textContent: p.note }),
-      el('ul', { className: 'cards' }, items.map(i => exerciseCard(i.ex, i.entry, day))))));
+      el('ul', { className: 'cards' }, items.map(i => exerciseCard(i.ex, i.entry, day))))),
+    extras.length > 0 && el('section', { className: 'group' }, el('h3', { textContent: role === 'coach' ? `Ajouté par ${playerName()}` : 'Ajouté par toi' }),
+      el('ul', { className: 'cards' }, extras.map(i => exerciseCard(i.ex, i.entry, day)))));
+  if (role === 'player' && !api.outdated) out.push(el('div', { className: 'row' }, button('Ajouter un exercice', () => extraDialog(day))));
   if (role === 'player' && day === today()) out.push(toPlacePanel(day));
   return out;
 }
+
+// entraîneur : ce que le joueur s'est ajouté depuis une semaine, jusqu'à ce que l'exercice soit ouvert
+function newExtrasPanel() {
+  const read = seen(), list = data.exercises.filter(x => isExtra(x) && Date.now() - Date.parse(x.created_at) < 7 * 864e5 && !read.includes('ajout|' + x.id)).sort((a, b) => a.created_at < b.created_at ? 1 : -1);
+  if (!list.length) return null;
+  return el('section', { className: 'panel' }, el('h2', { textContent: `${playerName()} s'est ajouté ${plural(list.length, 'exercice')}` }),
+    el('ul', { className: 'links' }, list.slice(0, 5).map(x => el('li', {}, el('a', { href: `#exo/${x.id}/${x.from_day}`, textContent: `${x.name}, ${shortDate(x.from_day)}` })))));
+}
+
+/* ---------- le joueur s'ajoute un exercice ---------- */
+function extraDialog(day) {
+  // le même exercice donné dans plusieurs programmes n'apparaît qu'une fois, dans le plus récent
+  const groups = new Map(), known = new Set();
+  for (const l of [...data.library].reverse()) {
+    const key = JSON.stringify([l.exercise.name.trim().toLowerCase(), l.exercise.type, target(l.exercise), l.exercise.type === 'panier' ? zoneName(l.exercise.details.x, l.exercise.details.y) : l.exercise.details.distance]);
+    if (known.has(key)) continue;
+    known.add(key);
+    groups.set(l.program_id, { name: l.program_name, items: [l, ...(groups.get(l.program_id)?.items || [])] });
+  }
+  const there = new Set(dayList(data, day).flatMap(i => [i.ex.id, i.ex.source_id]));
+  const add = async (e, l) => {
+    if (!await attempt(e.currentTarget, () => api.put('exercises', { ...l.exercise, ...extraBase(day), source_id: l.exercise_id }))) return;
+    closeDialog();
+    refresh('Exercice ajouté. Ton entraîneur sera prévenu.');
+  };
+  const none = el('p', { className: 'muted', hidden: true, textContent: 'Aucun exercice ne correspond.' });
+  const rows = [], lists = [...groups.values()].map(g => {
+    const items = g.items.map(l => {
+      const here = there.has(l.exercise_id), node = el('li', { className: 'place' }, el('p', {}, el('b', { textContent: l.exercise.name }), el('small', { className: 'muted', textContent: `${typeName(l.exercise)} : ${target(l.exercise)}${l.exercise.video_required ? ', vidéo obligatoire' : ''}` })),
+        here ? el('small', { className: 'muted', textContent: 'Déjà dans ta journée' }) : button('Ajouter', e => add(e, l), 'small', { 'aria-label': `Ajouter ${l.exercise.name}` }));
+      rows.push({ node, text: `${l.exercise.name} ${typeName(l.exercise)} ${g.name}`.toLowerCase() });
+      return node;
+    });
+    return el('section', { className: 'group' }, el('h3', { textContent: g.name }), el('ul', { className: 'picks' }, items));
+  });
+  const search = rows.length > 8 && field('Chercher', el('input', { type: 'search', oninput: e => {
+    const q = e.target.value.trim().toLowerCase();
+    for (const r of rows) r.node.hidden = !r.text.includes(q);
+    for (const s of lists) s.hidden = [...s.querySelectorAll('li')].every(n => n.hidden);
+    none.hidden = lists.some(s => !s.hidden);
+  } }));
+  openDialog('Ajouter un exercice', el('div', { className: 'stack' }, el('p', { className: 'muted', textContent: `Pour ${dayName(day).toLowerCase()} seulement. Ton entraîneur sera prévenu.` }),
+    el('div', { className: 'row' }, button('Créer mon exercice', () => { closeDialog(); exerciseForm(null, null, day); }, 'primary')),
+    el('h3', { textContent: 'Exercices de ton entraîneur' }), search, none, lists.length ? lists : el('p', { className: 'muted', textContent: "Ton entraîneur ne t'a pas encore donné d'exercice." }),
+    el('div', { className: 'actions' }, button('Fermer', closeDialog))));
+}
+const extraBase = day => ({ id: uuid(), program_id: null, source_id: null, from_day: day, until_day: day, position: data.exercises.filter(e => isExtra(e) && e.from_day === day).length });
 
 // commentaires pas encore lus, où qu'ils soient dans le calendrier
 function unreadPanel() {
@@ -371,7 +426,7 @@ function planningView(day) {
   }
   out.push(el('ul', { className: 'cards week' }, weekDays(monday).map(d => {
     const list = dayList(data, d), done = list.filter(i => i.entry?.done).length;
-    const names = data.programs.filter(p => list.some(i => i.ex.program_id === p.id)).map(p => p.name).join(', ');
+    const names = data.programs.filter(p => list.some(i => i.ex.program_id === p.id)).map(p => p.name).concat(list.some(i => isExtra(i.ex)) ? 'Ajouté par toi' : []).join(', ');
     return el('li', {}, el('a', { className: 'card' + (list.length && done === list.length ? ' done' : ''), href: '#jour/' + d, 'aria-current': d === today() ? 'date' : null },
       el('span', { className: 'body' }, el('b', { textContent: dayName(d) }), el('span', { className: 'muted', textContent: names || 'Repos' })),
       list.length > 0 && el('span', { className: 'state', textContent: d > today() ? plural(list.length, 'exercice') : `${done} sur ${list.length}` })));
@@ -384,7 +439,8 @@ const sequenceText = seq => seq.map(s => ({ G: 'gauche', D: 'droite' })[s]).join
 function exerciseView(id, day) {
   const ex = data.exercises.find(e => e.id === id);
   if (!ex || !validDay(day)) return missing("Cet exercice n'existe plus");
-  const entry = entryOf(data, ex, day), d = ex.details;
+  const entry = entryOf(data, ex, day), d = ex.details, extra = isExtra(ex);
+  if (extra && role === 'coach') markSeen('ajout|' + ex.id);
   const status = el('p', { className: 'status', role: 'status' }), paint = () => {
     const now = entryOf(data, ex, day);
     status.textContent = statusText(ex, now);
@@ -395,21 +451,30 @@ function exerciseView(id, day) {
     ex.type === 'dribble' && ['Enchaînement', sequenceText(d.sequence)], goalText(ex) && ['Objectif', goalText(ex)], ['Vidéo', ex.video_required ? 'Obligatoire' : 'Facultative']].filter(Boolean);
 
   const out = [back('#jour/' + day, dayName(day)),
-    el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: ex.name }), el('p', { className: 'muted', textContent: typeName(ex) })), status),
+    el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: ex.name }), el('p', { className: 'muted', textContent: typeName(ex) + (extra ? `, ajouté par ${role === 'coach' ? playerName() : 'toi'}` : '') })), status),
     demoPanel(ex), role === 'player' && day <= today() && counterPanel(ex, day, paint),
     el('section', { className: 'panel detail' }, el('div', { className: 'stack' }, ex.note && el('p', { className: 'instruction', textContent: ex.note }),
       el('dl', { className: 'facts' }, facts.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))))), ex.type === 'panier' && positionMap(d))];
+  // possible tant que rien n'est noté : un résultat ne disparaît jamais
+  const removal = extra && role === 'player' && !entry && !uploads.has(keyOf(ex, day)) && el('div', { className: 'row' }, button('Retirer de ma journée', async e => {
+    const btn = e.currentTarget;
+    if (entryOf(data, ex, day)) return toast('Tu as déjà noté un résultat : cet exercice reste dans ta journée.');
+    if (!confirm('Retirer cet exercice de ta journée ?') || !await attempt(btn, () => api.remove('exercises', ex.id))) return;
+    go('jour/' + day);
+    refresh('Exercice retiré.');
+  }, 'danger'));
   if (day > today()) {
-    if (role === 'player') out.push(el('p', { className: 'notice info', textContent: 'Tu pourras noter tes résultats ce jour-là.' }));
+    if (role === 'player') out.push(el('p', { className: 'notice info', textContent: 'Tu pourras noter tes résultats ce jour-là.' }), removal);
     return out;
   }
   if (role === 'coach') out.push(el('section', { className: 'panel' }, el('h2', { textContent: 'Résultat' }), resultText(ex, entry)));
-  out.push(videoPanel(ex, entry, day), commentsPanel(ex, entry, day));
+  out.push(videoPanel(ex, entry, day), commentsPanel(ex, entry, day), removal);
   return out;
 }
 // la vidéo n'est chargée qu'à l'ouverture, et s'arrête à la fermeture
-function demoPanel(ex) {
-  if (!ex.demo_path && !ex.demo_youtube) return null;
+function demoPanel(shown) {
+  if (!hasDemo(shown)) return null;
+  const ex = demoOf(shown);
   const box = el('div'), panel = el('details', { className: 'panel demo' }, el('summary', { textContent: 'Voir la démonstration' }), box);
   panel.ontoggle = () => {
     if (!panel.open) return box.replaceChildren();
@@ -442,9 +507,9 @@ function counterPanel(ex, day, onChange) {
     const change = (made, attempts) => {
       if (made > attempts) return toast('Il y a plus de paniers réussis que de lancers.');
       const now = value();
-      // nombre fixé par l'entraîneur : jamais au-delà (un ancien résultat plus grand peut seulement baisser)
-      if (d.shots && attempts > d.shots && attempts > now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : ton entraîneur a fixé ${plural(d.shots, 'lancer')}.`
-        : `Ton entraîneur a fixé ${plural(d.shots, 'lancer')} : il t'en reste ${d.shots - now.attempts}.`);
+      // nombre fixé : jamais au-delà (un ancien résultat plus grand peut seulement baisser)
+      if (d.shots && attempts > d.shots && attempts > now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : le nombre est fixé à ${plural(d.shots, 'lancer')}.`
+        : `Le nombre est fixé à ${plural(d.shots, 'lancer')} : il t'en reste ${d.shots - now.attempts}.`);
       past.push({ made: now.made, attempts: now.attempts });
       set({ made: clamp(made), attempts: clamp(attempts) });
       return true;
@@ -639,7 +704,7 @@ async function recorder(kind) {
 /* ---------- commentaires ---------- */
 function commentsPanel(ex, entry, day) {
   const key = keyOf(ex, day), list = data.comments.filter(c => c.exercise_id === ex.id && c.day === day);
-  if (role === 'player' && list.length && !seen().includes(key + list.length)) store.set('bp-seen', [...seen(), key + list.length].slice(-300));
+  if (role === 'player' && list.length) markSeen(key + list.length);
   const coachName = data.profiles.find(p => p.role === 'coach')?.name || 'Entraîneur';
   const panel = el('section', { className: 'panel stack' }, el('h2', { textContent: role === 'coach' ? 'Commentaires' : "Commentaires de l'entraîneur" }));
   if (list.length) panel.append(el('ul', { className: 'comments' }, list.map(c => el('li', {},
@@ -934,18 +999,19 @@ function demoPicker(ex) {
 // efface les vidéos de démonstration d'exercices supprimés
 const dropDemos = list => { const paths = list.map(e => e.demo_path).filter(Boolean); return api.removeMedia(paths).catch(console.warn); };
 
-function exerciseForm(p, ex) {
+// sans programme (p) : le joueur crée son exercice pour un jour
+function exerciseForm(p, ex, day) {
   const d = ex?.details || {}, type = ex?.type || 'panier';
   const pos = positionPicker(type === 'panier' ? d : {}), seq = sequencePicker(type === 'dribble' ? d.sequence : ['G', 'D', 'G']);
-  const demo = demoPicker(ex);
+  const own = !p, demo = demoPicker(ex);
   const other = type === 'dribble' && Boolean(ex) && !DISTANCES.includes(d.distance);
   const free = field('Distance précise', el('input', { name: 'freeDistance', maxLength: 60, value: other ? d.distance : '' }));
   free.hidden = !other;
   const labels = [...new Set(['Footing', 'Musculation', 'Gainage', 'Étirements', ...data.exercises.filter(e => e.type === 'autre').map(e => e.details.label)])];
   const boxes = {
-    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field('Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
+    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field(own ? 'Nombre de lancers (facultatif)' : 'Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
       field('Réussite visée en % (facultatif)', numberInput('pct', { min: 1, max: 100, value: ex?.goal_pct ?? '' }))),
-    el('small', { className: 'muted', textContent: 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
+    el('small', { className: 'muted', textContent: own ? 'Le compteur s’arrête à ce nombre. Sans nombre, tu tires autant que tu veux.' : 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
     dribble: el('div', { className: 'stack' }, field('Distance', el('select', { name: 'distance', onchange: e => { free.hidden = e.target.value !== ''; } },
       DISTANCES.map(t => new Option(t, t, false, t === (d.distance || 'Largeur du terrain'))), new Option('Autre distance', '', false, other))), free, seq.node,
     el('div', { className: 'pair' }, field("Fois à l'aller", numberInput('out', { value: d.out ?? 4 })), field('Fois au retour', numberInput('back', { value: d.back ?? 4 })))),
@@ -953,25 +1019,25 @@ function exerciseForm(p, ex) {
       el('datalist', { id: 'labels' }, labels.map(v => el('option', { value: v }))),
       el('div', { className: 'pair' }, field('Quantité (facultatif)', el('input', { type: 'number', name: 'amount', min: 0, step: 'any', inputMode: 'decimal', value: d.amount ?? '' })),
         field('Unité', el('input', { name: 'unit', maxLength: 20, list: 'units', value: d.unit || 'min' }))),
-      el('small', { className: 'muted', textContent: 'Sans quantité, le joueur coche simplement une case.' }), el('datalist', { id: 'units' }, ['min', 'km', 'séries', 'répétitions'].map(v => el('option', { value: v })))),
+      el('small', { className: 'muted', textContent: own ? 'Sans quantité, tu coches simplement une case.' : 'Sans quantité, le joueur coche simplement une case.' }), el('datalist', { id: 'units' }, ['min', 'km', 'séries', 'répétitions'].map(v => el('option', { value: v })))),
   };
   const toggle = v => { for (const k in boxes) boxes[k].hidden = k !== v; };
   toggle(type);
   const used = Boolean(ex) && data.entries.some(e => e.exercise_id === ex.id);
-  formDialog(ex ? "Modifier l'exercice" : 'Nouvel exercice', [
+  formDialog(ex ? "Modifier l'exercice" : own ? 'Créer mon exercice' : 'Nouvel exercice', [
     field('Nom', el('input', { name: 'name', maxLength: 80, value: ex?.name || '', placeholder: 'Tirs à 3 points, aile droite' })),
     used ? el('p', { className: 'muted', textContent: 'Type : ' + TYPES[type] }) : choice('type', Object.entries(TYPES), type, e => toggle(e.target.value)),
     ...Object.values(boxes),
-    field('Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
-    demo.node,
+    field(own ? 'Remarque (facultatif)' : 'Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
+    ...(own ? [] : [demo.node,
     el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), "Vidéo du joueur obligatoire pour valider l'exercice"),
     field("Objectif de l'exercice (facultatif)", el('input', { name: 'goal', maxLength: 120, value: ex?.goal_text || '' })),
-    field("Délai de l'objectif (facultatif)", el('input', { type: 'date', name: 'deadline', value: ex?.goal_deadline || '' })),
+    field("Délai de l'objectif (facultatif)", el('input', { type: 'date', name: 'deadline', value: ex?.goal_deadline || '' }))]),
   ], async f => {
     const t = used ? type : f.get('type');
     if (!textOf(f, 'name')) refuse("Donne un nom à l'exercice.");
     let details;
-    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, 'Lancers obligatoires') : null };
+    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, own ? 'Nombre de lancers' : 'Lancers obligatoires') : null };
     else if (t === 'dribble') {
       details = { distance: f.get('distance') || textOf(f, 'freeDistance') || refuse('Indique la distance.'), sequence: seq.seq, out: wholeOf(f, 'out', 0, "Fois à l'aller"), back: wholeOf(f, 'back', 0, 'Fois au retour') };
       if (!seq.seq.length) refuse("Compose l'enchaînement avec les boutons Gauche et Droite.");
@@ -981,10 +1047,10 @@ function exerciseForm(p, ex) {
       if (amount != null && !(amount > 0 && amount <= 10000)) refuse('La quantité doit être entre 0 et 10 000.');
       details = { label: textOf(f, 'label') || refuse("Indique le type d'entraînement."), amount, unit: textOf(f, 'unit') };
     }
-    const siblings = data.exercises.filter(e => e.program_id === p.id);
+    const siblings = own ? [] : data.exercises.filter(e => e.program_id === p.id);
     const shown = demo.read(f);
     const row = {
-      ...(ex || { id: uuid(), program_id: p.id, position: siblings.length ? Math.max(...siblings.map(e => e.position)) + 1 : 0, from_day: today(), until_day: null }),
+      ...(ex || own && extraBase(day) || { id: uuid(), program_id: p.id, position: siblings.length ? Math.max(...siblings.map(e => e.position)) + 1 : 0, from_day: today(), until_day: null }),
       name: textOf(f, 'name'), type: t, details, note: textOf(f, 'note'), video_required: Boolean(f.get('video')), goal_text: textOf(f, 'goal'),
       goal_deadline: textOf(f, 'deadline') || null, goal_pct: t === 'panier' && textOf(f, 'pct') ? wholeOf(f, 'pct', 1, 'Réussite visée', 100) : null, ...shown,
     };

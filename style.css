@@ -219,3 +219,7 @@ th:first-child,td:first-child{text-align:left;white-space:normal;min-width:130px
 .week [aria-current]{box-shadow:inset 0 0 0 2px var(--accent)}
 .place{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 .place b{margin-right:4px}
+.picks{display:grid;gap:4px}
+.picks li{padding-block:8px;border-top:1px solid var(--line)}
+.picks p{flex:1 1 12rem;min-width:0}
+.picks b{display:block}

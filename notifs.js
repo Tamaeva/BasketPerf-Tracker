@@ -37,7 +37,7 @@ const notifs = {
     return items.length > 0 && items.every(i => i.entry?.done);
   },
   finished(programId, day, before) {
-    if (before || day !== today() || !this.isFinished(programId, day)) return;
+    if (!programId || before || day !== today() || !this.isFinished(programId, day)) return;
     const log = store.get('bp-finished'), ids = log?.day === day ? log.ids : [];
     if (ids.includes(programId) || this.prefs.muted.includes(programId)) return;
     store.set('bp-finished', { day, ids: [...ids, programId] });
@@ -81,7 +81,7 @@ const notifs = {
     for (let n = 0; n < 60; n++) {
       const day = addDays(today(), n), todo = dayList(data, day).filter(i => !i.entry?.done);
       if (!todo.length) continue;
-      const names = data.programs.filter(p => todo.some(i => i.ex.program_id === p.id)).map(p => p.name).join(', ');
+      const names = data.programs.filter(p => todo.some(i => i.ex.program_id === p.id)).map(p => p.name).concat(todo.some(i => isExtra(i.ex)) ? 'Tes ajouts' : []).join(', ');
       out.push({ day, at: new Date(`${day}T${hour}`).getTime(), text: `${names} : ${plural(todo.length, 'exercice')} à faire.` });
     }
     return out;
