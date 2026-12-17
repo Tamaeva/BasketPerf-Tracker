@@ -1,5 +1,5 @@
 'use strict';
-/* Écrans. Adresses : #jour, #jour/2026-01-31, #exo/<id>/<jour>, #programmes, #programme/<id>, #suivi, #compte */
+/* Écrans. Adresses : #jour, #jour/2026-01-31, #exo/<id>/<jour>, #programmes, #programme/<id>, #planning, #planning/<lundi>, #suivi, #compte */
 
 const $ = id => document.getElementById(id);
 const main = $('main'), dialog = $('dialog'), recordDialog = $('recordDialog'), inApp = Boolean(window.BasketPerfApp);
@@ -86,7 +86,7 @@ async function sync(first) {
 }
 // ne pas redessiner la page pendant une lecture, une saisie ou un enregistrement
 const busy = () => dialog.open || recordDialog.open || Boolean(main.querySelector('.demo[open] iframe')) || [...main.querySelectorAll('video,audio')].some(m => !m.paused)
-  || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  || Boolean(document.activeElement?.matches('textarea,select,input:not([type=checkbox])'));
 
 function mergeEntry(d, ex, row) {
   let entry = entryOf(d, ex, row.day);
@@ -205,13 +205,13 @@ function header() {
 }
 const tabsFor = () => role === 'coach'
   ? [['jour', 'Séances'], ['programmes', 'Programmes'], ['suivi', 'Suivi'], ['compte', 'Compte']]
-  : [['jour', "Aujourd'hui"], ['suivi', 'Suivi'], ['compte', 'Compte']];
+  : [['jour', "Aujourd'hui"], ['planning', 'Planning'], ['suivi', 'Suivi'], ['compte', 'Compte']];
 
 let shown = null;
 function render() {
   if (!role || !data) return;
   pendingRender = false;
-  const [page = '', a, b] = location.hash.slice(1).split('/'), tab = { exo: 'jour', programme: 'programmes' }[page] || page || 'jour';
+  const [page = '', a, b] = location.hash.slice(1).split('/'), tab = { exo: 'jour', programme: role === 'coach' ? 'programmes' : 'planning' }[page] || page || 'jour';
   $('tabs').hidden = false;
   $('tabs').replaceChildren(...tabsFor().map(([id, text]) => el('a', { href: '#' + id, textContent: text, 'aria-current': id === tab ? 'page' : null })));
   header();
@@ -220,8 +220,9 @@ function render() {
     exo: () => exerciseView(a, b),
     suivi: () => statsView(data, period, v => { period = v; render(); $('period').focus(); }),
     compte: accountView,
+    programme: () => programView(a),
+    ...(role === 'coach' ? { programmes: programsView } : { planning: () => planningView(validDay(a) ? a : today()) }),
   };
-  if (role === 'coach') Object.assign(views, { programmes: programsView, programme: () => programView(a) });
   main.className = page === 'suivi' ? 'stats' : '';
   main.replaceChildren(...(views[page] || views.jour)().flat().filter(Boolean));
   if (shown !== null && shown !== location.hash) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
@@ -289,7 +290,7 @@ function goalsPanel() {
 
 function dayView(day) {
   const list = dayList(data, day), done = list.filter(i => i.entry?.done).length;
-  const notes = data.programs.filter(p => p.note && list.some(i => i.ex.program_id === p.id));
+  const groups = data.programs.map(p => ({ p, items: list.filter(i => i.ex.program_id === p.id) })).filter(g => g.items.length);
   const out = [];
   if (role === 'player' && day === today()) out.push(goalsPanel());
   if (role === 'coach') {
@@ -303,11 +304,63 @@ function dayView(day) {
     el('a', { className: 'btn', href: '#jour/' + addDays(day, 1), 'aria-label': 'Jour suivant', textContent: '›' })));
   if (!list.length) out.push(el('section', { className: 'empty' }, el('h2', { textContent: 'Rien de prévu ce jour-là' }),
     role === 'coach' ? [el('p', { textContent: 'Ajoute des exercices dans un programme pour remplir cette journée.' }), el('a', { className: 'btn primary', href: '#programmes', textContent: 'Voir les programmes' })]
-      : el('p', { textContent: 'Regarde un autre jour avec les flèches.' })));
+      : [el('p', { textContent: 'Place tes séances dans ton planning, ou regarde un autre jour avec les flèches.' }), el('a', { className: 'btn', href: '#planning/' + day, textContent: 'Voir mon planning' })]));
   else out.push(
     el('p', { className: 'count' }, el('b', { textContent: `${done} sur ${list.length}` }), list.length >= 2 ? ' exercices faits' : ' exercice fait'),
-    ...notes.map(p => el('p', { className: 'instruction', textContent: p.note })),
-    el('ul', { className: 'cards' }, list.map(i => exerciseCard(i.ex, i.entry, day))));
+    ...groups.map(({ p, items }) => el('section', { className: 'group' },
+      el('h3', {}, el('a', { href: '#programme/' + p.id, textContent: p.name + ' ›' })), p.note && el('p', { className: 'instruction', textContent: p.note }),
+      el('ul', { className: 'cards' }, items.map(i => exerciseCard(i.ex, i.entry, day))))));
+  if (role === 'player' && day === today()) out.push(toPlacePanel(day));
+  return out;
+}
+
+/* ---------- planning du joueur ---------- */
+const weekText = monday => monday === weekStart(today()) ? 'Cette semaine' : `Semaine du ${shortDate(monday)}`;
+const hasResult = (p, day) => data.entries.some(e => e.day === day && data.exercises.some(x => x.id === e.exercise_id && x.program_id === p.id));
+// programmes de la semaine dont le joueur choisit les jours
+const freePrograms = monday => data.programs.map(p => ({ p, ...weekPlan(data, p, monday) })).filter(w => w.quota && data.exercises.some(x => x.program_id === w.p.id && w.days.some(d => isActive(x, d))));
+
+// ce qui reste à placer cette semaine, avec un raccourci pour aujourd'hui
+function toPlacePanel(day) {
+  const left = freePrograms(weekStart(day)).filter(w => w.placed.length < w.quota);
+  if (!left.length) return null;
+  return el('section', { className: 'panel stack' }, el('h2', { textContent: 'À placer cette semaine' }),
+    left.map(w => el('div', { className: 'place' }, el('p', {}, el('b', { textContent: w.p.name }), ` ${plural(w.quota - w.placed.length, 'séance')}`),
+      w.days.includes(day) && !w.placed.includes(day) && button("Faire aujourd'hui", async e => { if (await attempt(e.currentTarget, () => api.place(w.p.id, day))) refresh(); }, '', { 'aria-label': `Faire ${w.p.name} aujourd'hui` }))),
+    el('div', { className: 'row' }, el('a', { className: 'btn', href: '#planning', textContent: 'Choisir mes jours' })));
+}
+
+function planningView(day) {
+  const monday = weekStart(day), open = monday >= weekStart(today()), free = freePrograms(monday);
+  const long = d => asDate(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
+  const out = [el('div', { className: 'daynav' },
+    el('a', { className: 'btn', href: '#planning/' + addDays(monday, -7), 'aria-label': 'Semaine précédente', textContent: '‹' }),
+    el('h2', { textContent: weekText(monday) }),
+    el('a', { className: 'btn', href: '#planning/' + addDays(monday, 7), 'aria-label': 'Semaine suivante', textContent: '›' }))];
+  for (const w of free) {
+    const full = w.placed.length >= w.quota;
+    const toggle = async e => {
+      const box = e.target, d = box.value, on = box.checked;
+      if (!await attempt(box, () => on ? api.place(w.p.id, d) : api.unplace(w.p.id, d))) { box.checked = !on; return; }
+      await refresh();
+      $(box.id)?.focus();
+    };
+    out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: w.p.name }),
+      el('fieldset', { className: 'stack' }, el('legend', { textContent: `${w.placed.length} sur ${plural(w.quota, 'jour')} ${w.placed.length >= 2 || w.quota >= 2 ? 'choisis' : 'choisi'}` }),
+        el('div', { className: 'days' }, weekDays(monday).map((d, i) => {
+          const on = w.placed.includes(d);
+          return el('label', {}, el('input', { type: 'checkbox', id: `${w.p.id}-${i}`, value: d, checked: on, 'aria-label': long(d), onchange: toggle,
+            disabled: !open || !w.days.includes(d) || (on ? hasResult(w.p, d) : full) }), el('span', {}, DAYS[i][1], el('small', { textContent: asDate(d).getDate() })));
+        }))),
+      open && el('p', { className: 'muted', textContent: full ? 'Décoche un jour pour en choisir un autre. Un jour déjà commencé ne bouge plus.' : 'Touche les jours où tu veux faire ce programme.' })));
+  }
+  out.push(el('ul', { className: 'cards week' }, weekDays(monday).map(d => {
+    const list = dayList(data, d), done = list.filter(i => i.entry?.done).length;
+    const names = data.programs.filter(p => list.some(i => i.ex.program_id === p.id)).map(p => p.name).join(', ');
+    return el('li', {}, el('a', { className: 'card' + (list.length && done === list.length ? ' done' : ''), href: '#jour/' + d, 'aria-current': d === today() ? 'date' : null },
+      el('span', { className: 'body' }, el('b', { textContent: dayName(d) }), el('span', { className: 'muted', textContent: names || 'Repos' })),
+      list.length > 0 && el('span', { className: 'state', textContent: d > today() ? plural(list.length, 'exercice') : `${done} sur ${list.length}` })));
+  })));
   return out;
 }
 
@@ -607,7 +660,7 @@ function commentsPanel(ex, entry, day) {
   return panel;
 }
 
-/* ---------- programmes (entraîneur) ---------- */
+/* ---------- programmes ---------- */
 const DAYS = [[1, 'Lun'], [2, 'Mar'], [3, 'Mer'], [4, 'Jeu'], [5, 'Ven'], [6, 'Sam'], [0, 'Dim']];
 const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
 const currentPlan = p => p.schedule[p.schedule.length - 1];
@@ -625,7 +678,8 @@ function programsView() {
   const item = p => el('li', {}, el('a', { className: 'card', href: '#programme/' + p.id }, el('span', { className: 'body' }, el('b', { textContent: p.name }),
     el('span', { className: 'muted', textContent: planText(p) })), el('span', { className: 'state', textContent: plural(activeExercises(p).length, 'exercice') })));
   const live = data.programs.filter(p => !isOver(p)), over = data.programs.filter(isOver);
-  return [goalsPanel(), el('div', { className: 'title' }, el('h2', { textContent: 'Programmes' }), button('Créer un programme', () => programForm(), 'primary')),
+  return [api.outdated && el('p', { className: 'notice', textContent: 'La base de données doit être mise à jour : relance supabase.sql dans Supabase (voir INSTALLATION.md).' }),
+    goalsPanel(), el('div', { className: 'title' }, el('h2', { textContent: 'Programmes' }), button('Créer un programme', () => programForm(), 'primary')),
     live.length ? el('ul', { className: 'cards' }, live.map(item)) : el('section', { className: 'empty' }, el('h2', { textContent: 'Aucun programme en cours' }),
       el('p', { textContent: 'Un programme regroupe des exercices à faire un jour précis ou chaque semaine.' })),
     over.length > 0 && el('details', { className: 'numbers' }, el('summary', { textContent: `Programmes terminés (${over.length})` }), el('ul', { className: 'cards' }, over.map(item)))];
@@ -634,21 +688,22 @@ function programsView() {
 function programView(id) {
   const p = data.programs.find(x => x.id === id);
   if (!p) return missing("Ce programme n'existe plus");
-  const list = activeExercises(p);
+  const list = activeExercises(p), coach = role === 'coach', week = weekPlan(data, p, weekStart(today()));
   const moveUp = async (btn, i) => {
     const order = [...list];
     [order[i - 1], order[i]] = [order[i], order[i - 1]];
     if (await attempt(btn, async () => { for (const [n, ex] of order.entries()) if (ex.position !== n) await api.put('exercises', { ...ex, position: n }); })) refresh();
   };
-  return [back('#programmes', 'Programmes'),
-    el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) })), button('Modifier', () => programForm(p))),
+  return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Planning'),
+    el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) }),
+      week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
     p.note && el('p', { className: 'instruction', textContent: p.note }),
     list.length ? el('ol', { className: 'cards' }, list.map((ex, i) => el('li', { className: 'card' },
       el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}${ex.demo_path || ex.demo_youtube ? ', avec démonstration' : ''}` }),
         ex.type === 'panier' && el('span', { className: 'muted', textContent: zoneName(ex.details.x, ex.details.y) }), goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) })),
-      el('span', { className: 'row' }, i > 0 && button('↑', e => moveUp(e.currentTarget, i), 'small', { 'aria-label': `Monter ${ex.name}` }), button('Modifier', () => exerciseForm(p, ex), 'small', { 'aria-label': `Modifier ${ex.name}` })))))
-      : el('section', { className: 'empty' }, el('h2', { textContent: 'Aucun exercice' }), el('p', { textContent: 'Ajoute des paniers, des dribbles, un footing ou ce que tu veux.' })),
-    el('div', { className: 'row' }, button('Ajouter un exercice', () => exerciseForm(p), 'primary'))];
+      coach && el('span', { className: 'row' }, i > 0 && button('↑', e => moveUp(e.currentTarget, i), 'small', { 'aria-label': `Monter ${ex.name}` }), button('Modifier', () => exerciseForm(p, ex), 'small', { 'aria-label': `Modifier ${ex.name}` })))))
+      : el('section', { className: 'empty' }, el('h2', { textContent: 'Aucun exercice' }), coach && el('p', { textContent: 'Ajoute des paniers, des dribbles, un footing ou ce que tu veux.' })),
+    coach && el('div', { className: 'row' }, button('Ajouter un exercice', () => exerciseForm(p), 'primary'))];
 }
 
 /* ---------- formulaires ---------- */
@@ -967,7 +1022,7 @@ window.appBack = () => {
   if (dialog.open) { closeDialog(); return true; }
   const [page, a, b] = location.hash.slice(1).split('/');
   if (page === 'exo') go('jour/' + b);
-  else if (page === 'programme') go('programmes');
+  else if (page === 'programme') go(role === 'coach' ? 'programmes' : 'planning');
   else if (role && page && (page !== 'jour' || a)) go('jour');
   else return false;
   return true;
