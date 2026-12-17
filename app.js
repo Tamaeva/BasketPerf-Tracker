@@ -84,7 +84,7 @@ async function sync(first) {
   }
 }
 // ne pas redessiner la page pendant une lecture, une saisie ou un enregistrement
-const busy = () => dialog.open || recordDialog.open || [...main.querySelectorAll('video,audio')].some(m => !m.paused)
+const busy = () => dialog.open || recordDialog.open || Boolean(main.querySelector('.demo[open] iframe')) || [...main.querySelectorAll('video,audio')].some(m => !m.paused)
   || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
 
 function mergeEntry(d, ex, row) {
@@ -264,7 +264,7 @@ function exerciseCard(ex, entry, day) {
     el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${p.text}` }),
       goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) }),
       el('span', { className: 'meter' }, bar)),
-    el('span', { className: 'state' }, statusText(ex, entry), ex.video_required && !entry?.video_at && el('small', { textContent: 'Vidéo obligatoire' }),
+    el('span', { className: 'state' }, statusText(ex, entry), (ex.demo_path || ex.demo_youtube) && el('small', { textContent: 'Démonstration' }), ex.video_required && !entry?.video_at && el('small', { textContent: 'Vidéo obligatoire' }),
       entry?.video_path && el('small', { textContent: 'Vidéo ajoutée' }),
       news > 0 && el('small', { className: unseen ? 'new' : '', textContent: unseen ? 'Nouveau commentaire' : plural(news, 'commentaire') }))));
 }
@@ -326,7 +326,7 @@ function exerciseView(id, day) {
 
   const out = [back('#jour/' + day, dayName(day)),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: ex.name }), el('p', { className: 'muted', textContent: typeName(ex) })), status),
-    role === 'player' && day <= today() && counterPanel(ex, day, paint),
+    demoPanel(ex), role === 'player' && day <= today() && counterPanel(ex, day, paint),
     el('section', { className: 'panel detail' }, el('div', { className: 'stack' }, ex.note && el('p', { className: 'instruction', textContent: ex.note }),
       el('dl', { className: 'facts' }, facts.map(([k, v]) => el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: v }))))), ex.type === 'panier' && positionMap(d))];
   if (day > today()) {
@@ -336,6 +336,20 @@ function exerciseView(id, day) {
   if (role === 'coach') out.push(el('section', { className: 'panel' }, el('h2', { textContent: 'Résultat' }), resultText(ex, entry)));
   out.push(videoPanel(ex, entry, day), commentsPanel(ex, entry, day));
   return out;
+}
+// la vidéo n'est chargée qu'à l'ouverture, et s'arrête à la fermeture
+function demoPanel(ex) {
+  if (!ex.demo_path && !ex.demo_youtube) return null;
+  const box = el('div'), panel = el('details', { className: 'panel demo' }, el('summary', { textContent: 'Voir la démonstration' }), box);
+  panel.ontoggle = () => {
+    if (!panel.open) return box.replaceChildren();
+    if (box.firstChild) return;
+    if (ex.demo_path) return box.append(mediaPlayer('video', ex.demo_path));
+    box.append(el('iframe', { title: `Démonstration : ${ex.name}`, allow: 'fullscreen; encrypted-media; picture-in-picture', allowFullscreen: true, referrerPolicy: 'strict-origin-when-cross-origin',
+      src: `https://www.youtube-nocookie.com/embed/${ex.demo_youtube}?playsinline=1&rel=0&start=${ex.demo_start || 0}` }),
+    el('a', { className: 'btn', href: youtubeLink(ex), target: '_blank', rel: 'noopener', textContent: 'Ouvrir sur YouTube' }));
+  };
+  return panel;
 }
 function resultText(ex, entry) {
   if (!entry) return el('p', { className: 'muted', textContent: "Le joueur n'a encore rien noté." });
@@ -489,10 +503,10 @@ async function recorder(kind) {
   const limit = video ? 120 : 300;
   const type = (video ? ['video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm;codecs=vp8,opus', 'video/webm'] : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/ogg']).find(t => MediaRecorder.isTypeSupported(t));
   return new Promise(resolve => {
-    let result = null, rec = null, timer, url = null;
+    let result = null, rec = null, timer, url = null, confirmed = false;
     const preview = el(kind, { playsInline: video || null });
     const time = el('p', { className: 'time', role: 'timer' }), actions = el('div', { className: 'actions' });
-    const close = () => recordDialog.close(), cancel = () => { result = null; close(); };
+    const close = () => { recordDialog.close(); finish(); }, cancel = () => { result = null; close(); };
     const live = () => {
       if (url) URL.revokeObjectURL(url);
       url = null; result = null;
@@ -512,8 +526,8 @@ async function recorder(kind) {
         result = new Blob(chunks, { type: (rec.mimeType || kind + '/webm').split(';')[0] });
         url = URL.createObjectURL(result);
         preview.srcObject = null; preview.src = url; preview.muted = false; preview.controls = true; preview.hidden = false;
-        time.textContent = "Vérifie ton enregistrement avant de l'envoyer.";
-        actions.replaceChildren(button('Annuler', cancel), button('Recommencer', live), button('Envoyer', close, 'primary'));
+        time.textContent = 'Vérifie ton enregistrement, puis garde-le ou recommence.';
+        actions.replaceChildren(button('Annuler', cancel), button('Recommencer', live), button('Garder', () => { confirmed = true; close(); }, 'primary'));
       };
       rec.start(1000);
       const t0 = Date.now(), tick = () => {
@@ -524,19 +538,20 @@ async function recorder(kind) {
       tick(); timer = setInterval(tick, 250);
       actions.replaceChildren(button('Arrêter', () => { if (rec.state === 'recording') rec.stop(); }, 'primary'));
     };
-    let byButton = false;
     recordDialog.replaceChildren(el('h2', { id: 'recordTitle', textContent: video ? 'Filmer' : 'Message audio' }), el('div', { className: 'stack record' }, preview, time, actions));
     recordDialog.showModal();
-    recordDialog.addEventListener('close', () => {
+    recordDialog.addEventListener('close', finish);
+    function finish() { // par un bouton, ou par l'évènement « close » (Échap, Retour)
+      if (recordDialog.open || !preview.isConnected) return;
+      recordDialog.removeEventListener('close', finish);
       clearInterval(timer);
       if (rec?.state === 'recording') rec.stop();
       stream.getTracks().forEach(t => t.stop());
       preview.srcObject = null;
       if (url) URL.revokeObjectURL(url);
       recordDialog.replaceChildren();
-      resolve(byButton ? result : null); // Échap ou Retour : rien n'est envoyé
-    }, { once: true });
-    actions.addEventListener('click', e => { if (e.target.textContent === 'Envoyer') byButton = true; }, true);
+      resolve(confirmed ? result : null); // Échap ou Retour : rien n'est envoyé
+    }
     live();
   });
 }
@@ -619,7 +634,7 @@ function programView(id) {
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) })), button('Modifier', () => programForm(p))),
     p.note && el('p', { className: 'instruction', textContent: p.note }),
     list.length ? el('ol', { className: 'cards' }, list.map((ex, i) => el('li', { className: 'card' },
-      el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}` }),
+      el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}${ex.demo_path || ex.demo_youtube ? ', avec démonstration' : ''}` }),
         ex.type === 'panier' && el('span', { className: 'muted', textContent: zoneName(ex.details.x, ex.details.y) }), goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) })),
       el('span', { className: 'row' }, i > 0 && button('↑', e => moveUp(e.currentTarget, i), 'small', { 'aria-label': `Monter ${ex.name}` }), button('Modifier', () => exerciseForm(p, ex), 'small', { 'aria-label': `Modifier ${ex.name}` })))))
       : el('section', { className: 'empty' }, el('h2', { textContent: 'Aucun exercice' }), el('p', { textContent: 'Ajoute des paniers, des dribbles, un footing ou ce que tu veux.' })),
@@ -637,7 +652,9 @@ function openDialog(title, content) {
   dialog.showModal();
   dialog.scrollTop = 0;
 }
-dialog.addEventListener('close', () => dialog.replaceChildren());
+// vidée tout de suite : l'évènement « close » peut arriver en retard (il sert pour la touche Échap)
+const closeDialog = () => { dialog.close(); dialog.replaceChildren(); };
+dialog.addEventListener('close', () => { if (!dialog.open) dialog.replaceChildren(); });
 
 // save et remove.action peuvent renvoyer l'adresse de la page à ouvrir ensuite
 function formDialog(title, fields, save, remove) {
@@ -647,7 +664,7 @@ function formDialog(title, fields, save, remove) {
     try {
       const next = await action();
       if (!btn.isConnected) return refresh(); // fenêtre fermée entre-temps
-      dialog.close();
+      closeDialog();
       await sync();
       if (typeof next === 'string') go(next);
       render();
@@ -663,7 +680,7 @@ function formDialog(title, fields, save, remove) {
   openDialog(title, el('form', { className: 'stack', noValidate: true, onsubmit: e => { e.preventDefault(); run(submit, async () => save(new FormData(e.target)), 'Enregistré.'); } },
     fields, error, el('div', { className: 'actions' },
       remove && button(remove.text, e => { if (confirm(remove.confirm)) run(e.currentTarget, remove.action, remove.message); }, 'danger'),
-      button('Annuler', () => dialog.close()), submit)));
+      button('Annuler', closeDialog), submit)));
 }
 const refuse = text => { throw Object.assign(new Error(text), { form: true }); };
 const textOf = (f, k) => String(f.get(k) || '').trim();
@@ -935,7 +952,7 @@ function accountView() {
 // bouton Retour d'Android : ferme la fenêtre ouverte, puis remonte d'une page
 window.appBack = () => {
   if (recordDialog.open) { recordDialog.close(); return true; }
-  if (dialog.open) { dialog.close(); return true; }
+  if (dialog.open) { closeDialog(); return true; }
   const [page, a, b] = location.hash.slice(1).split('/');
   if (page === 'exo') go('jour/' + b);
   else if (page === 'programme') go('programmes');
@@ -943,7 +960,7 @@ window.appBack = () => {
   else return false;
   return true;
 };
-window.addEventListener('hashchange', () => { if (recordDialog.open) recordDialog.close(); if (dialog.open) dialog.close(); render(); });
+window.addEventListener('hashchange', () => { if (recordDialog.open) recordDialog.close(); if (dialog.open) closeDialog(); render(); });
 window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 setInterval(() => { if (!document.hidden && role && !api?.demo) sync(); }, 30000);

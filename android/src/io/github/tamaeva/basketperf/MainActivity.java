@@ -253,7 +253,7 @@ public class MainActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri url = request.getUrl();
-            if (HOST.equals(url.getHost())) return false;
+            if (HOST.equals(url.getHost()) || !request.isForMainFrame()) return false; // le lecteur YouTube est un cadre
             if ("https".equals(url.getScheme())) {
                 try {
                     startActivity(new Intent(Intent.ACTION_VIEW, url));

@@ -201,3 +201,8 @@ th:first-child,td:first-child{text-align:left;white-space:normal;min-width:130px
 
 .toast{position:fixed;bottom:76px;left:50%;translate:-50%;z-index:2;width:max-content;max-width:calc(100vw - 32px);padding:12px 16px;background:var(--ink);color:var(--surface);border-radius:8px}
 .shotmap{margin-top:12px}
+.demo{padding-block:8px}
+.demo>div{display:grid;justify-items:start;gap:12px}
+.demo[open]{padding-bottom:20px}
+.demo .media,.demo iframe{width:100%}
+.demo iframe{aspect-ratio:16/9;border:0;border-radius:8px;background:#000}
