@@ -58,6 +58,17 @@ const entryOf = (data, ex, day) => data.entries.find(e => e.exercise_id === ex.i
 const dayList = (data, day) => data.exercises
   .map(ex => ({ ex, entry: entryOf(data, ex, day) }))
   .filter(({ ex, entry }) => entry || isPlanned(data, ex, day));
+// séances de la semaine jamais placées par le joueur : manquées le dernier jour possible
+function unplacedOn(data, p, day) {
+  if (!freeStep(p, day)) return 0;
+  const { days, quota, placed } = weekPlan(data, p, weekStart(day));
+  return days[days.length - 1] === day ? Math.max(0, quota - placed.length) : 0;
+}
+// bilan d'une journée finie, pour prévenir l'entraîneur. Même calcul que day_report dans supabase.sql.
+function dayReport(data, day) {
+  const list = dayList(data, day);
+  return { planned: list.length, done: list.filter(i => i.entry?.done).length, unplaced: data.programs.reduce((n, p) => n + unplacedOn(data, p, day), 0) };
+}
 
 /* ---------- calculs ---------- */
 const sum = (list, get) => list.reduce((t, x) => t + get(x), 0);
@@ -69,20 +80,14 @@ function compute(data, from) {
   const starts = data.programs.flatMap(p => p.schedule.map(s => s.from)).concat(data.entries.map(e => e.day));
   const first = starts.length ? starts.reduce((a, b) => a < b ? a : b) : now;
   const begin = !from || first > from ? first : from;
-  // semaine finie avec des séances jamais placées : elles comptent comme manquées le dernier jour
-  const unplaced = new Map();
-  for (const p of data.programs.filter(p => p.schedule.some(s => s.per_week))) {
-    for (let w = weekStart(first); w <= now; w = addDays(w, 7)) {
-      const { days, quota, placed } = weekPlan(data, p, w), last = days[days.length - 1];
-      if (!quota || last >= now) continue;
-      const exercises = data.exercises.filter(ex => ex.program_id === p.id && isActive(ex, last));
-      for (let n = placed.length; n < quota; n++) unplaced.set(last, [...unplaced.get(last) || [], ...exercises.map(ex => ({ ex }))]);
-    }
-  }
   const days = [];
   // la série en cours se lit sur tout l'historique, le reste sur la période choisie
   for (let d = first; d <= now; d = addDays(d, 1)) {
-    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) })).concat(unplaced.get(d) || []);
+    const all = data.exercises.filter(ex => done.has(ex.id + d) || isPlanned(data, ex, d)).map(ex => ({ ex, entry: done.get(ex.id + d) }));
+    if (d < now) for (const p of data.programs) {
+      const exercises = data.exercises.filter(ex => ex.program_id === p.id && isActive(ex, d));
+      for (let n = unplacedOn(data, p, d); n > 0; n--) all.push(...exercises.map(ex => ({ ex })));
+    }
     const items = d < now ? all : all.filter(i => i.entry?.done); // la journée en cours ne compte pas contre le joueur
     days.push({ day: d, planned: items.length, done: items.filter(i => i.entry?.done).length, items, total: all.length });
   }

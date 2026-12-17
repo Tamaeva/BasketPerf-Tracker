@@ -154,37 +154,71 @@ drop trigger if exists entry_rules on public.entries;
 create trigger entry_rules before insert or update on public.entries
   for each row execute function public.entry_rules();
 
--- Nouveaux commentaires, application Android fermée : le téléphone du joueur garde un jeton secret
--- qui donne seulement la date du dernier commentaire, jamais son contenu.
+-- Notifications, application Android fermée : chaque téléphone garde un jeton secret. Il donne seulement
+-- au joueur la date du dernier commentaire, à l'entraîneur le bilan chiffré d'une journée.
 create table if not exists public.watchers (
   token      uuid primary key default gen_random_uuid(),
   user_id    uuid not null references auth.users on delete cascade,
   created_at timestamptz not null default now()
 );
-create or replace function public.watch_comments() returns uuid
+drop function if exists public.watch_comments(); -- noms d'une version précédente
+drop function if exists public.unwatch_comments(uuid);
+
+create or replace function public.start_watch() returns uuid
 language plpgsql security definer set search_path = ''
 as $$
 declare t uuid;
 begin
-  if public.my_role() is distinct from 'player' then raise exception 'réservé au joueur' using errcode = '42501'; end if;
-  -- cinq appareils au plus : les plus anciens jetons ne marchent plus
-  delete from public.watchers where token not in (select w.token from public.watchers w order by w.created_at desc limit 4);
+  if public.my_role() is null then raise exception 'accès refusé' using errcode = '42501'; end if;
+  -- cinq appareils au plus par personne : les plus anciens jetons ne marchent plus
+  delete from public.watchers where user_id = auth.uid() and token not in
+    (select w.token from public.watchers w where w.user_id = auth.uid() order by w.created_at desc limit 4);
   insert into public.watchers (user_id) values (auth.uid()) returning token into t;
   return t;
 end $$;
-create or replace function public.unwatch_comments(watcher uuid) returns void
+create or replace function public.stop_watch(watcher uuid) returns void
 language sql security definer set search_path = ''
 as $$ delete from public.watchers where token = watcher and user_id = auth.uid() $$;
--- date du dernier commentaire en millisecondes, 0 s'il n'y en a pas, rien si le jeton est inconnu
+
+-- joueur : date du dernier commentaire en millisecondes, 0 s'il n'y en a pas, rien si le jeton est inconnu
 create or replace function public.last_comment(watcher uuid) returns bigint
 language sql stable security definer set search_path = ''
 as $$
   select coalesce((select floor(extract(epoch from max(c.created_at)) * 1000) from public.comments c), 0)::bigint
-  from public.watchers w where w.token = watcher
+  from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'player' where w.token = watcher
 $$;
-revoke all on function public.watch_comments(), public.unwatch_comments(uuid), public.last_comment(uuid) from public, anon, authenticated;
-grant execute on function public.watch_comments(), public.unwatch_comments(uuid) to authenticated;
-grant execute on function public.last_comment(uuid) to anon, authenticated;
+
+-- entraîneur : {"planned": exercices prévus ce jour-là, "done": faits, "unplaced": séances de la semaine jamais placées}
+-- Même calcul que dayReport dans stats.js. Rien si le jeton est inconnu.
+create or replace function public.day_report(watcher uuid, on_day date) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  with steps as (
+    select p.id, (s->>'from')::date as first, coalesce((s->>'to')::date, 'infinity') as last, s->'days' as days, (s->>'per_week')::int as per_week
+    from public.programs p cross join lateral jsonb_array_elements(p.schedule) s
+  ), items as (
+    select coalesce(n.done, false) as done
+    from public.exercises x left join public.entries n on n.exercise_id = x.id and n.day = on_day
+    where n.day is not null or (on_day >= x.from_day and (x.until_day is null or on_day <= x.until_day) and exists (
+      select 1 from steps t where t.id = x.program_id and on_day between t.first and t.last and (
+        t.days @> to_jsonb(extract(dow from on_day)::int)
+        or (t.per_week is not null and exists (select 1 from public.sessions z where z.program_id = t.id and z.day = on_day)))))
+  ), free_days as ( -- jours de la semaine où un programme « au choix » pouvait être placé
+    select t.id, g.d, t.per_week, exists (select 1 from public.sessions z where z.program_id = t.id and z.day = g.d) as placed
+    from steps t cross join lateral (select date_trunc('week', on_day::timestamp)::date + i as d from generate_series(0, 6) i) g
+    where t.per_week is not null and g.d between t.first and t.last and exists (select 1 from public.exercises x
+      where x.program_id = t.id and g.d >= x.from_day and (x.until_day is null or g.d <= x.until_day))
+  ), weeks as (
+    select greatest(0, least(count(*), (array_agg(per_week order by d desc))[1]) - count(*) filter (where placed)) as missing
+    from free_days group by id having max(d) = on_day
+  )
+  select jsonb_build_object('planned', (select count(*) from items), 'done', (select count(*) from items where done),
+    'unplaced', (select coalesce(sum(missing), 0) from weeks))
+  from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'coach' where w.token = watcher
+$$;
+revoke all on function public.start_watch(), public.stop_watch(uuid), public.last_comment(uuid), public.day_report(uuid, date) from public, anon, authenticated;
+grant execute on function public.start_watch(), public.stop_watch(uuid) to authenticated;
+grant execute on function public.last_comment(uuid), public.day_report(uuid, date) to anon, authenticated;
 
 -- ---------- droits ----------
 alter table public.profiles  enable row level security;
