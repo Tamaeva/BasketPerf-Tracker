@@ -3,14 +3,16 @@
 Programme d'entraînement de basket partagé entre un entraîneur et un joueur, sur le web et en application Android.
 
 - **Entraîneur** : crée les programmes et les exercices (paniers, dribbles, autres), ajoute si besoin une démonstration (vidéo ou lien YouTube), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
-- **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, place ses séances dans son planning, compte ses paniers, envoie ses vidéos.
+- **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, place ses séances dans son planning, s'ajoute des exercices, compte ses paniers, envoie ses vidéos.
 - **Les deux** : assiduité, précision, carte de tir, volume et suivi par exercice.
 
 Un programme a des jours fixes, un nombre de jours par semaine que le joueur place lui-même, ou un seul jour. Une séance jamais placée compte comme manquée à la fin de la semaine.
 
 Pour les paniers, le nombre de lancers fixé par l'entraîneur ne peut pas être dépassé. Sans nombre, le joueur tire autant qu'il veut et coche « J'ai fini mes lancers ».
 
-Le joueur peut recevoir des notifications : programme terminé, rappel les jours d'entraînement, commentaire de l'entraîneur. L'entraîneur est prévenu le lendemain matin d'un entraînement manqué ou incomplet. Application Android fermée, les rappels arrivent à l'heure choisie ; les commentaires et le bilan de la veille sont cherchés toutes les 15 minutes environ. Sur le site, les notifications n'arrivent que si la page est ouverte.
+Le joueur peut ajouter un exercice à n'importe quelle journée : le sien, ou un de ceux que l'entraîneur lui a déjà donnés. Cette liste garde tout, même un exercice ou un programme supprimé. Un exercice ajouté compte dans le suivi s'il est fait, et ne compte jamais comme un manque.
+
+Le joueur peut recevoir des notifications : programme terminé, rappel les jours d'entraînement, commentaire de l'entraîneur. L'entraîneur est prévenu le lendemain matin d'un entraînement manqué ou incomplet, et quand le joueur s'ajoute un exercice. Application Android fermée, les rappels arrivent à l'heure choisie ; les commentaires, les ajouts et le bilan de la veille sont cherchés toutes les 15 minutes environ. Sur le site, les notifications n'arrivent que si la page est ouverte.
 
 Un exercice est fait quand la quantité demandée est atteinte et, si elle est obligatoire, quand la vidéo est envoyée.
 
