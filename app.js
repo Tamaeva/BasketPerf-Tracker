@@ -2,7 +2,7 @@
 /* Écrans. Adresses : #jour, #jour/2026-01-31, #exo/<id>/<jour>, #programmes, #programme/<id>, #suivi, #compte */
 
 const $ = id => document.getElementById(id);
-const main = $('main'), dialog = $('dialog'), inApp = Boolean(window.BasketPerfApp);
+const main = $('main'), dialog = $('dialog'), recordDialog = $('recordDialog'), inApp = Boolean(window.BasketPerfApp);
 const configured = Boolean(window.BASKETPERF?.url && window.BASKETPERF?.key);
 let api, data, role, period = '30', online = true;
 let outbox = {};            // résultats pas encore envoyés, gardés sur l'appareil
@@ -84,7 +84,7 @@ async function sync(first) {
   }
 }
 // ne pas redessiner la page pendant une lecture, une saisie ou un enregistrement
-const busy = () => dialog.open || [...main.querySelectorAll('video,audio')].some(m => !m.paused)
+const busy = () => dialog.open || recordDialog.open || [...main.querySelectorAll('video,audio')].some(m => !m.paused)
   || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
 
 function mergeEntry(d, ex, row) {
@@ -489,7 +489,7 @@ async function recorder(kind) {
     let result = null, rec = null, timer, url = null;
     const preview = el(kind, { playsInline: video || null });
     const time = el('p', { className: 'time', role: 'timer' }), actions = el('div', { className: 'actions' });
-    const close = () => dialog.close(), cancel = () => { result = null; close(); };
+    const close = () => recordDialog.close(), cancel = () => { result = null; close(); };
     const live = () => {
       if (url) URL.revokeObjectURL(url);
       url = null; result = null;
@@ -522,14 +522,17 @@ async function recorder(kind) {
       actions.replaceChildren(button('Arrêter', () => { if (rec.state === 'recording') rec.stop(); }, 'primary'));
     };
     let byButton = false;
-    openDialog(video ? 'Filmer mon geste' : 'Message audio', el('div', { className: 'stack record' }, preview, time, actions), () => {
+    recordDialog.replaceChildren(el('h2', { id: 'recordTitle', textContent: video ? 'Filmer' : 'Message audio' }), el('div', { className: 'stack record' }, preview, time, actions));
+    recordDialog.showModal();
+    recordDialog.addEventListener('close', () => {
       clearInterval(timer);
       if (rec?.state === 'recording') rec.stop();
       stream.getTracks().forEach(t => t.stop());
       preview.srcObject = null;
       if (url) URL.revokeObjectURL(url);
+      recordDialog.replaceChildren();
       resolve(byButton ? result : null); // Échap ou Retour : rien n'est envoyé
-    });
+    }, { once: true });
     actions.addEventListener('click', e => { if (e.target.textContent === 'Envoyer') byButton = true; }, true);
     live();
   });
@@ -626,14 +629,12 @@ const numberInput = (name, more = {}) => el('input', { type: 'number', name, min
 function choice(name, options, value, onchange) {
   return el('div', { className: 'choice', role: 'radiogroup' }, options.map(([v, text]) => el('label', {}, el('input', { type: 'radio', name, value: v, checked: v === value, onchange }), el('span', { textContent: text }))));
 }
-let onDialogClose = null;
-function openDialog(title, content, onClose) {
-  onDialogClose = onClose || null;
+function openDialog(title, content) {
   dialog.replaceChildren(el('h2', { id: 'dialogTitle', textContent: title }), content);
   dialog.showModal();
   dialog.scrollTop = 0;
 }
-dialog.addEventListener('close', () => { const f = onDialogClose; onDialogClose = null; dialog.replaceChildren(); f?.(); });
+dialog.addEventListener('close', () => dialog.replaceChildren());
 
 // save et remove.action peuvent renvoyer l'adresse de la page à ouvrir ensuite
 function formDialog(title, fields, save, remove) {
@@ -850,6 +851,7 @@ function accountView() {
 /* ---------- événements ---------- */
 // bouton Retour d'Android : ferme la fenêtre ouverte, puis remonte d'une page
 window.appBack = () => {
+  if (recordDialog.open) { recordDialog.close(); return true; }
   if (dialog.open) { dialog.close(); return true; }
   const [page, a, b] = location.hash.slice(1).split('/');
   if (page === 'exo') go('jour/' + b);
@@ -858,7 +860,7 @@ window.appBack = () => {
   else return false;
   return true;
 };
-window.addEventListener('hashchange', () => { if (dialog.open) dialog.close(); render(); });
+window.addEventListener('hashchange', () => { if (recordDialog.open) recordDialog.close(); if (dialog.open) dialog.close(); render(); });
 window.addEventListener('online', () => sync());
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sync(); });
 setInterval(() => { if (!document.hidden && role && !api?.demo) sync(); }, 30000);
