@@ -15,9 +15,32 @@ const keyOf = (ex, day) => ex.id + '|' + day;
 const go = hash => { location.hash = hash; };
 const validDay = day => /^\d{4}-\d{2}-\d{2}$/.test(day || '') && !isNaN(asDate(day));
 const COUNTERS = ['made', 'attempts', 'reps_out', 'reps_back', 'amount', 'checked'];
-const TYPES = { panier: 'Panier', dribble: 'Dribble', autre: 'Autre' };
+const TYPES = { panier: 'Panier', dribble: 'Dribble', passe: 'Passe', pieds: 'Jeu de pieds', defense: 'Défense', rebond: 'Rebond', autre: 'Autre' };
+// gestes proposés ; seul celui du panier est imposé (il sépare les tirs des finitions dans le suivi)
+const MOVES = {
+  panier: ['Tir', 'Lancer franc', 'Lay-up', 'Reverse', 'Euro step', 'Floater', 'Bras roulé', 'Dunk', 'Claquette'],
+  dribble: ['Croisé', 'Entre les jambes', 'Dans le dos', 'Spin', 'Hésitation', 'Va-et-vient', 'Dribble bas', 'Combinaison'],
+  passe: ['Poitrine à deux mains', 'À terre', 'Par-dessus la tête', 'Une main', 'Dans le dos', 'Contre le mur'],
+  pieds: ['Pivot avant', 'Pivot arrière', 'Drop step', 'Up and under', 'Jab step', 'Arrêt en un temps', 'Arrêt en deux temps', 'Feinte de tir'],
+  defense: ['Pas chassés', 'Glissés défensifs', 'Closeout', 'Repli défensif', 'Position défensive', 'Miroir'],
+  rebond: ['Box-out', 'Rebond offensif', 'Rebond défensif', 'Tip drill', 'Rebond et relance'],
+};
+const HANDED = ['panier', 'dribble', 'passe', 'pieds'], MEASURED = ['passe', 'pieds', 'defense', 'rebond'];
+const MODES = [['trajet', 'Aller-retour'], ['surplace', 'Sur place'], ['parcours', 'Parcours']];
+const HANDS = [['', 'Peu importe'], ['D', 'Droite'], ['G', 'Gauche'], ['A', 'Les deux']];
+const UNITS = ['min', 's', 'km', 'séries', 'répétitions', 'passages'];
 const playerName = () => data.profiles.find(p => p.role === 'player')?.name || 'le joueur';
-const typeName = ex => ex.type === 'autre' ? ex.details.label || 'Autre' : TYPES[ex.type];
+function handText(ex) {
+  const h = ex.details.hand, foot = ex.type === 'pieds';
+  return !h ? '' : h === 'A' ? (foot ? 'pivot sur les deux pieds' : 'en alternant les mains') : (foot ? 'pied de pivot ' : 'main ') + (h === 'D' ? (foot ? 'droit' : 'droite') : 'gauche');
+}
+// « Panier (lay-up, main gauche) », « Dribble (sur place, croisé, 2 ballons) »
+function typeName(ex) {
+  const d = ex.details, base = ex.type === 'autre' ? d.label || 'Autre' : TYPES[ex.type] || 'Exercice';
+  const more = [!isTrip(ex) && ex.type === 'dribble' && MODES.find(m => m[0] === d.mode)?.[1].toLowerCase(), d.move && d.move[0].toLowerCase() + d.move.slice(1), handText(ex), d.balls >= 2 && '2 ballons'].filter(Boolean);
+  return more.length ? `${base} (${more.join(', ')})` : base;
+}
+const shotWord = ex => ex.type === 'panier' ? 'lancer' : 'essai';
 
 let toastTimer;
 function toast(text) {
@@ -240,20 +263,21 @@ const missing = text => [el('section', { className: 'empty' }, el('h2', { textCo
 /* ---------- liste du jour ---------- */
 function target(ex) {
   const d = ex.details;
-  if (ex.type === 'panier') return d.shots ? plural(d.shots, 'lancer') : 'Lancers libres';
-  if (ex.type === 'dribble') return `${d.out} aller, ${d.back} retour`;
+  if (isCount(ex)) return d.shots ? plural(d.shots, shotWord(ex)) : capital(shotWord(ex)) + 's libres';
+  if (isTrip(ex)) return `${d.out} aller, ${d.back} retour`;
   return d.amount == null ? 'À cocher' : `${nf1.format(d.amount)} ${d.unit}`;
 }
 function progress(ex, entry) {
   const d = ex.details, e = entry || EMPTY.entries;
-  if (ex.type === 'panier' && !d.shots) return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, nombre libre` : 'lancers libres', part: e.attempts && e.checked ? 1 : 0, started: e.attempts > 0, free: true };
-  if (ex.type === 'panier') return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, ${d.shots} demandé${d.shots >= 2 ? 's' : ''}` : plural(d.shots, 'lancer') + ' à faire', part: e.attempts / d.shots };
-  if (ex.type === 'dribble') return { text: `${e.reps_out} sur ${d.out} aller, ${e.reps_back} sur ${d.back} retour`, part: (Math.min(e.reps_out, d.out) + Math.min(e.reps_back, d.back)) / (d.out + d.back) };
+  const w = shotWord(ex);
+  if (isCount(ex) && !d.shots) return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, nombre libre` : w + 's libres', part: e.attempts && e.checked ? 1 : 0, started: e.attempts > 0, free: true };
+  if (isCount(ex)) return { text: e.attempts ? `${plural(e.made, 'réussi')} sur ${e.attempts}, ${d.shots} demandé${d.shots >= 2 ? 's' : ''}` : plural(d.shots, w) + ' à faire', part: e.attempts / d.shots };
+  if (isTrip(ex)) return { text: `${e.reps_out} sur ${d.out} aller, ${e.reps_back} sur ${d.back} retour`, part: (Math.min(e.reps_out, d.out) + Math.min(e.reps_back, d.back)) / (d.out + d.back) };
   if (d.amount == null) return { text: e.checked ? 'coché' : 'à cocher', part: e.checked ? 1 : 0 };
   return { text: `${nf1.format(e.amount)} sur ${nf1.format(d.amount)} ${d.unit}`, part: e.amount / d.amount };
 }
 function goalText(ex) {
-  const parts = [ex.goal_pct && `${pct(ex.goal_pct)} de réussite` + (ex.details.shots ? `, soit ${plural(Math.ceil(ex.details.shots * ex.goal_pct / 100), 'panier')}` : ''), ex.goal_text].filter(Boolean).join(' ; ');
+  const parts = [ex.goal_pct && `${pct(ex.goal_pct)} de réussite` + (ex.details.shots ? `, soit ${plural(Math.ceil(ex.details.shots * ex.goal_pct / 100), ex.type === 'panier' ? 'panier' : 'réussite')}` : ''), ex.goal_text].filter(Boolean).join(' ; ');
   return parts && parts + (ex.goal_deadline ? `, avant le ${shortDate(ex.goal_deadline)}` : '');
 }
 function statusText(ex, entry) {
@@ -592,8 +616,9 @@ function exerciseView(id, day) {
     status.classList.toggle('done', Boolean(now?.done));
   };
   paint();
-  const facts = [['À faire', target(ex)], ex.type === 'panier' && ['Position', zoneName(d.x, d.y)], ex.type === 'dribble' && ['Distance', d.distance],
-    ex.type === 'dribble' && ['Enchaînement', sequenceText(d.sequence)], goalText(ex) && ['Objectif', goalText(ex)], ['Vidéo', ex.video_required ? 'Obligatoire' : 'Facultative']].filter(Boolean);
+  const facts = [['À faire', target(ex)], d.move && ['Geste', d.move], d.hand && [ex.type === 'pieds' ? 'Pied de pivot' : 'Main', capital(handText(ex))],
+    ex.type === 'dribble' && !isTrip(ex) && ['Ballons', String(d.balls || 1)], ex.type === 'panier' && ['Position', zoneName(d.x, d.y)], isTrip(ex) && ['Distance', d.distance],
+    isTrip(ex) && ['Enchaînement', sequenceText(d.sequence)], goalText(ex) && ['Objectif', goalText(ex)], ['Vidéo', ex.video_required ? 'Obligatoire' : 'Facultative']].filter(Boolean);
 
   const out = [back('#jour/' + day, dayName(day)),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: ex.name }), el('p', { className: 'muted', textContent: typeName(ex) + (extra ? `, ajouté par ${role === 'coach' ? playerName() : 'toi'}` : '') })), status),
@@ -634,7 +659,7 @@ function demoPanel(shown) {
 function resultText(ex, entry) {
   if (!entry) return el('p', { className: 'muted', textContent: "Le joueur n'a encore rien noté." });
   const text = progress(ex, entry).text;
-  return el('p', { className: 'result' }, ex.type === 'panier' && entry.attempts > 0 && el('b', { textContent: pct(ratio(entry.made, entry.attempts)) }), text[0].toUpperCase() + text.slice(1));
+  return el('p', { className: 'result' }, isCount(ex) && entry.attempts > 0 && el('b', { textContent: pct(ratio(entry.made, entry.attempts)) }), text[0].toUpperCase() + text.slice(1));
 }
 
 function counterPanel(ex, day, onChange) {
@@ -643,18 +668,19 @@ function counterPanel(ex, day, onChange) {
   const painters = [], set = changes => { saveCounters(ex, day, changes); painters.forEach(p => p()); onChange(); };
   const clamp = n => Math.min(10000, Math.max(0, n));
 
-  if (ex.type === 'panier') {
+  const w = shotWord(ex), ws = w + 's';
+  if (isCount(ex)) {
     const key = keyOf(ex, day), big = el('p', { className: 'big', 'aria-live': 'polite' }), small = el('p', { className: 'muted' }), bar = el('i');
     if (!undoLog.has(key)) undoLog.set(key, []);
     const hit = button('Réussi', () => add(1, 1), 'primary'), miss = button('Raté', () => add(0, 1));
     const finished = el('input', { type: 'checkbox', onchange: e => set({ checked: e.target.checked }) });
     const past = undoLog.get(key), undo = button('Annuler le dernier', () => set(past.pop()));
     const change = (made, attempts) => {
-      if (made > attempts) return toast('Il y a plus de paniers réussis que de lancers.');
+      if (made > attempts) return toast(`Il y a plus de réussis que de ${ws}.`);
       const now = value();
       // nombre fixé : jamais au-delà (un ancien résultat plus grand peut seulement baisser)
-      if (d.shots && attempts > d.shots && attempts > now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : le nombre est fixé à ${plural(d.shots, 'lancer')}.`
-        : `Le nombre est fixé à ${plural(d.shots, 'lancer')} : il t'en reste ${d.shots - now.attempts}.`);
+      if (d.shots && attempts > d.shots && attempts > now.attempts) return toast(now.attempts >= d.shots ? `C'est fini : le nombre est fixé à ${plural(d.shots, w)}.`
+        : `Le nombre est fixé à ${plural(d.shots, w)} : il t'en reste ${d.shots - now.attempts}.`);
       past.push({ made: now.made, attempts: now.attempts });
       set({ made: clamp(made), attempts: clamp(attempts) });
       return true;
@@ -662,8 +688,8 @@ function counterPanel(ex, day, onChange) {
     const add = (made, attempts) => change(value().made + made, value().attempts + attempts);
     painters.push(() => {
       const e = value();
-      big.replaceChildren(el('b', { textContent: e.made }), ` réussi${e.made >= 2 ? 's' : ''} sur ${plural(e.attempts, 'lancer')}`);
-      small.textContent = (e.attempts ? pct(ratio(e.made, e.attempts)) + ' de réussite. ' : '') + (!d.shots ? 'Tire autant que tu veux.' : e.attempts >= d.shots ? 'Tous les lancers demandés sont faits.' : `Encore ${plural(d.shots - e.attempts, 'lancer')} à faire.`);
+      big.replaceChildren(el('b', { textContent: e.made }), ` réussi${e.made >= 2 ? 's' : ''} sur ${plural(e.attempts, w)}`);
+      small.textContent = (e.attempts ? pct(ratio(e.made, e.attempts)) + ' de réussite. ' : '') + (!d.shots ? (w === 'lancer' ? 'Tire autant que tu veux.' : "Fais autant d'essais que tu veux.") : e.attempts >= d.shots ? `Tous les ${ws} demandés sont faits.` : `Encore ${plural(d.shots - e.attempts, w)} à faire.`);
       if (d.shots) bar.style.width = Math.min(1, e.attempts / d.shots) * 100 + '%';
       hit.disabled = miss.disabled = Boolean(d.shots) && e.attempts >= d.shots;
       undo.disabled = !past.length;
@@ -673,19 +699,19 @@ function counterPanel(ex, day, onChange) {
     const made = numberInput('made'), attempts = numberInput('attempts'), fixMade = numberInput('fixMade'), fixAttempts = numberInput('fixAttempts');
     const fix = el('details', { className: 'numbers' }, el('summary', { textContent: 'Corriger le total' }),
       el('form', { className: 'serie', onsubmit: e => { e.preventDefault(); if (change(whole(fixMade), whole(fixAttempts))) fix.open = false; } },
-        field('Réussis', fixMade), field('Lancers', fixAttempts), el('button', { className: 'btn', textContent: 'Corriger' })));
+        field('Réussis', fixMade), field(capital(ws), fixAttempts), el('button', { className: 'btn', textContent: 'Corriger' })));
     fix.ontoggle = () => { fixMade.value = value().made; fixAttempts.value = value().attempts; };
     panel.append(...[big, d.shots && el('div', { className: 'meter' }, bar), small,
       el('div', { className: 'taps' }, hit, miss), el('div', { className: 'row' }, undo),
       el('form', { className: 'serie', onsubmit: e => {
         e.preventDefault();
-        if (!whole(attempts)) return toast('Indique le nombre de lancers de la série.');
-        if (whole(made) > whole(attempts)) return toast('Il y a plus de paniers réussis que de lancers.');
+        if (!whole(attempts)) return toast(`Indique le nombre de ${ws} de la série.`);
+        if (whole(made) > whole(attempts)) return toast(`Il y a plus de réussis que de ${ws}.`);
         if (add(whole(made), whole(attempts))) e.target.reset();
-      } }, el('p', { textContent: 'Ou ajoute une série entière :' }), field('Réussis', made), field('Lancers', attempts), el('button', { className: 'btn', textContent: 'Ajouter' })), fix,
-      !d.shots && el('label', { className: 'check' }, finished, "J'ai fini mes lancers")].filter(Boolean));
-  } else if (ex.type === 'dribble' || d.amount != null) {
-    const steppers = ex.type === 'dribble' ? [['reps_out', 'Aller', d.out, 1, ''], ['reps_back', 'Retour', d.back, 1, '']] : [['amount', d.label, d.amount, d.amount >= 10 ? 5 : 1, ' ' + d.unit]];
+      } }, el('p', { textContent: 'Ou ajoute une série entière :' }), field('Réussis', made), field(capital(ws), attempts), el('button', { className: 'btn', textContent: 'Ajouter' })), fix,
+      !d.shots && el('label', { className: 'check' }, finished, `J'ai fini mes ${ws}`)].filter(Boolean));
+  } else if (isTrip(ex) || d.amount != null) {
+    const steppers = isTrip(ex) ? [['reps_out', 'Aller', d.out, 1, ''], ['reps_back', 'Retour', d.back, 1, '']] : [['amount', d.label || d.move || TYPES[ex.type], d.amount, d.amount >= 10 ? 5 : 1, ' ' + d.unit]];
     for (const [k, label, goal, step, unit] of steppers) {
       const read = input => { const n = Number(input.value) || 0; return clamp(k === 'amount' ? n : Math.round(n)); };
       const input = el('input', { type: 'number', min: 0, max: 10000, step: k === 'amount' ? 'any' : 1, inputMode: 'decimal', 'aria-label': `${label}, fait`, onchange: e => set({ [k]: read(e.target) }) });
@@ -1154,32 +1180,56 @@ const dropDemos = list => { const paths = list.map(e => e.demo_path).filter(Bool
 // sans programme (p) : le joueur crée son exercice pour un jour
 function exerciseForm(p, ex, day) {
   const d = ex?.details || {}, type = ex?.type || 'panier';
-  const pos = positionPicker(type === 'panier' ? d : {}), seq = sequencePicker(type === 'dribble' ? d.sequence : ['G', 'D', 'G']);
+  const pos = positionPicker(type === 'panier' ? d : {}), seq = sequencePicker(d.sequence || ['G', 'D', 'G']);
   const own = !p, mine = role === 'player', demo = demoPicker(ex, !mine);
-  const other = type === 'dribble' && Boolean(ex) && !DISTANCES.includes(d.distance);
+  const other = Boolean(ex) && isTrip(ex) && !DISTANCES.includes(d.distance);
   const free = field('Distance précise', el('input', { name: 'freeDistance', maxLength: 60, value: other ? d.distance : '' }));
   free.hidden = !other;
   const labels = [...new Set(['Footing', 'Musculation', 'Gainage', 'Étirements', ...data.exercises.filter(e => e.type === 'autre').map(e => e.details.label)])];
+  const used = Boolean(ex) && data.entries.some(e => e.exercise_id === ex.id);
+  // chaque catégorie a ses champs (noms préfixés) ; on part des valeurs de l'exercice s'il est de cette catégorie
+  const of = t => type === t ? d : {};
+  const fixed = (legend, text) => el('p', { className: 'muted', textContent: `${legend} : ${text}` });
+  const group = (legend, name, options, value, onchange) => el('fieldset', {}, el('legend', { textContent: legend }), choice(name, options, value, onchange));
+  const moveField = t => [field('Geste (facultatif)', el('input', { name: t + '_move', maxLength: 40, list: 'moves-' + t, value: of(t).move || '', placeholder: MOVES[t][0] }), 'Choisis dans la liste ou écris le tien.'),
+    el('datalist', { id: 'moves-' + t }, MOVES[t].map(v => el('option', { value: v })))];
+  const handField = t => group(t === 'pieds' ? 'Pied de pivot' : 'Main', t + '_hand', HANDS, of(t).hand || '');
+  const pctField = t => field('Réussite visée en % (facultatif)', numberInput(t + '_pct', { min: 1, max: 100, value: type === t ? ex?.goal_pct ?? '' : '' }));
+  const amountFields = t => el('div', { className: 'stack' }, el('div', { className: 'pair' },
+    field('Quantité (facultatif)', el('input', { type: 'number', name: t + '_amount', min: 0, step: 'any', inputMode: 'decimal', value: of(t).amount ?? '' })),
+    field('Unité', el('input', { name: t + '_unit', maxLength: 20, list: 'units', value: of(t).unit || 'min' }))),
+    el('small', { className: 'muted', textContent: mine ? 'Sans quantité, tu coches simplement une case.' : 'Sans quantité, le joueur coche simplement une case.' }));
+  const measureBox = t => {
+    const count = of(t).measure ? of(t).measure === 'count' : ['passe', 'rebond'].includes(t);
+    const counted = el('div', { className: 'stack' }, el('div', { className: 'pair' }, field("Nombre d'essais (facultatif)", numberInput(t + '_shots', { min: 1, value: of(t).shots ?? '' })), pctField(t)),
+      el('small', { className: 'muted', textContent: mine ? 'Tu notes chaque essai réussi ou raté, comme pour les tirs.' : 'Le joueur note chaque essai réussi ou raté, comme pour les tirs.' }));
+    const amounts = amountFields(t), show = c => { counted.hidden = !c; amounts.hidden = c; };
+    show(count);
+    return [used ? fixed('Ce qui compte', count ? 'réussis sur essais' : 'quantité') : group('Ce qui compte', t + '_measure', [['count', 'Réussis sur essais'], ['amount', 'Quantité ou case']], count ? 'count' : 'amount', e => show(e.target.value === 'count')),
+      counted, amounts];
+  };
+  const mode = of('dribble').mode || 'trajet';
+  const trip = el('div', { className: 'stack' }, field('Distance', el('select', { name: 'distance', onchange: e => { free.hidden = e.target.value !== ''; } },
+    DISTANCES.map(t => new Option(t, t, false, t === (d.distance || 'Largeur du terrain'))), new Option('Autre distance', '', false, other))), free, seq.node,
+    el('div', { className: 'pair' }, field("Fois à l'aller", numberInput('out', { value: d.out ?? 4 })), field('Fois au retour', numberInput('back', { value: d.back ?? 4 }))));
+  const still = el('div', { className: 'stack' }, ...moveField('dribble'), handField('dribble'), group('Ballons', 'dribble_balls', [['1', '1 ballon'], ['2', '2 ballons']], String(of('dribble').balls || 1)), amountFields('dribble'));
+  const showMode = m => { trip.hidden = m !== 'trajet'; still.hidden = m === 'trajet'; };
+  showMode(mode);
   const boxes = {
-    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field(mine ? 'Nombre de lancers (facultatif)' : 'Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
-      field('Réussite visée en % (facultatif)', numberInput('pct', { min: 1, max: 100, value: ex?.goal_pct ?? '' }))),
-    el('small', { className: 'muted', textContent: mine ? 'Le compteur s’arrête à ce nombre. Sans nombre, tu tires autant que tu veux.' : 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
-    dribble: el('div', { className: 'stack' }, field('Distance', el('select', { name: 'distance', onchange: e => { free.hidden = e.target.value !== ''; } },
-      DISTANCES.map(t => new Option(t, t, false, t === (d.distance || 'Largeur du terrain'))), new Option('Autre distance', '', false, other))), free, seq.node,
-    el('div', { className: 'pair' }, field("Fois à l'aller", numberInput('out', { value: d.out ?? 4 })), field('Fois au retour', numberInput('back', { value: d.back ?? 4 })))),
+    panier: el('div', { className: 'stack' }, field('Geste', el('select', { name: 'panier_move' }, MOVES.panier.map(m => new Option(m, m, false, m === (of('panier').move || 'Tir'))))),
+      handField('panier'), pos.node, el('div', { className: 'pair' }, field(mine ? 'Nombre de lancers (facultatif)' : 'Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })), pctField('panier')),
+      el('small', { className: 'muted', textContent: mine ? 'Le compteur s’arrête à ce nombre. Sans nombre, tu tires autant que tu veux.' : 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
+    dribble: el('div', { className: 'stack' }, used ? fixed('Forme', MODES.find(m => m[0] === mode)[1]) : group('Forme', 'dribble_mode', MODES, mode, e => showMode(e.target.value)), trip, still),
+    ...Object.fromEntries(MEASURED.map(t => [t, el('div', { className: 'stack' }, ...moveField(t), HANDED.includes(t) && handField(t), ...measureBox(t))])),
     autre: el('div', { className: 'stack' }, field("Type d'entraînement", el('input', { name: 'label', maxLength: 40, list: 'labels', value: d.label || '', placeholder: 'Footing' }), 'Écris ce que tu veux.'),
-      el('datalist', { id: 'labels' }, labels.map(v => el('option', { value: v }))),
-      el('div', { className: 'pair' }, field('Quantité (facultatif)', el('input', { type: 'number', name: 'amount', min: 0, step: 'any', inputMode: 'decimal', value: d.amount ?? '' })),
-        field('Unité', el('input', { name: 'unit', maxLength: 20, list: 'units', value: d.unit || 'min' }))),
-      el('small', { className: 'muted', textContent: mine ? 'Sans quantité, tu coches simplement une case.' : 'Sans quantité, le joueur coche simplement une case.' }), el('datalist', { id: 'units' }, ['min', 'km', 'séries', 'répétitions'].map(v => el('option', { value: v })))),
+      el('datalist', { id: 'labels' }, labels.map(v => el('option', { value: v }))), amountFields('autre')),
   };
   const toggle = v => { for (const k in boxes) boxes[k].hidden = k !== v; };
   toggle(type);
-  const used = Boolean(ex) && data.entries.some(e => e.exercise_id === ex.id);
   formDialog(ex ? "Modifier l'exercice" : own ? 'Créer mon exercice' : 'Nouvel exercice', [
     field('Nom', el('input', { name: 'name', maxLength: 80, value: ex?.name || '', placeholder: 'Tirs à 3 points, aile droite' })),
-    used ? el('p', { className: 'muted', textContent: 'Type : ' + TYPES[type] }) : choice('type', Object.entries(TYPES), type, e => toggle(e.target.value)),
-    ...Object.values(boxes),
+    used ? fixed('Catégorie', TYPES[type]) : group('Catégorie', 'type', Object.entries(TYPES), type, e => toggle(e.target.value)),
+    ...Object.values(boxes), el('datalist', { id: 'units' }, UNITS.map(v => el('option', { value: v }))),
     field(mine ? 'Remarque (facultatif)' : 'Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
     ...(own ? [] : [demo.node,
     el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), mine ? "Vidéo obligatoire pour valider l'exercice" : "Vidéo du joueur obligatoire pour valider l'exercice"),
@@ -1188,23 +1238,32 @@ function exerciseForm(p, ex, day) {
   ], async f => {
     const t = used ? type : f.get('type');
     if (!textOf(f, 'name')) refuse("Donne un nom à l'exercice.");
+    const amountOf = k => {
+      const raw = textOf(f, k + '_amount'), amount = raw === '' ? null : Number(raw);
+      if (amount != null && !(amount > 0 && amount <= 10000)) refuse('La quantité doit être entre 0 et 10 000.');
+      return { amount, unit: textOf(f, k + '_unit') };
+    };
+    const shotsOf = k => textOf(f, k) ? wholeOf(f, k, 1, k === 'shots' ? (mine ? 'Nombre de lancers' : 'Lancers obligatoires') : "Nombre d'essais") : null;
+    const gesture = k => ({ move: textOf(f, k + '_move') || null, hand: HANDED.includes(k) && f.get(k + '_hand') || null });
     let details;
-    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, mine ? 'Nombre de lancers' : 'Lancers obligatoires') : null };
-    else if (t === 'dribble') {
+    if (t === 'panier') details = { ...pos.point, shots: shotsOf('shots'), ...gesture('panier') };
+    else if (t === 'dribble' && (used ? mode : f.get('dribble_mode')) !== 'trajet') {
+      details = { mode: used ? mode : f.get('dribble_mode'), ...gesture('dribble'), balls: f.get('dribble_balls') === '2' ? 2 : 1, ...amountOf('dribble') };
+    } else if (t === 'dribble') {
       details = { distance: f.get('distance') || textOf(f, 'freeDistance') || refuse('Indique la distance.'), sequence: seq.seq, out: wholeOf(f, 'out', 0, "Fois à l'aller"), back: wholeOf(f, 'back', 0, 'Fois au retour') };
       if (!seq.seq.length) refuse("Compose l'enchaînement avec les boutons Gauche et Droite.");
       if (!details.out && !details.back) refuse("Indique au moins une fois à l'aller ou au retour.");
-    } else {
-      const raw = textOf(f, 'amount'), amount = raw === '' ? null : Number(raw);
-      if (amount != null && !(amount > 0 && amount <= 10000)) refuse('La quantité doit être entre 0 et 10 000.');
-      details = { label: textOf(f, 'label') || refuse("Indique le type d'entraînement."), amount, unit: textOf(f, 'unit') };
-    }
+    } else if (MEASURED.includes(t)) {
+      const measure = used ? d.measure : f.get(t + '_measure');
+      details = { measure, ...gesture(t), ...(measure === 'count' ? { shots: shotsOf(t + '_shots') } : amountOf(t)) };
+    } else details = { label: textOf(f, 'label') || refuse("Indique le type d'entraînement."), ...amountOf('autre') };
+    const counted = t === 'panier' || details.measure === 'count';
     const siblings = own ? [] : data.exercises.filter(e => e.program_id === p.id);
     const shown = demo.read(f);
     const row = {
       ...(ex || own && extraBase(day) || { id: uuid(), program_id: p.id, position: siblings.length ? Math.max(...siblings.map(e => e.position)) + 1 : 0, from_day: today(), until_day: null }),
       name: textOf(f, 'name'), type: t, details, note: textOf(f, 'note'), video_required: Boolean(f.get('video')), goal_text: textOf(f, 'goal'),
-      goal_deadline: textOf(f, 'deadline') || null, goal_pct: t === 'panier' && textOf(f, 'pct') ? wholeOf(f, 'pct', 1, 'Réussite visée', 100) : null, ...shown,
+      goal_deadline: textOf(f, 'deadline') || null, goal_pct: counted && textOf(f, t + '_pct') ? wholeOf(f, t + '_pct', 1, 'Réussite visée', 100) : null, ...shown,
     };
     await demo.save(shown, () => api.put('exercises', row));
   }, ex && {
