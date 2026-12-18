@@ -120,6 +120,25 @@ create table if not exists public.sessions (
   primary key (program_id, day)
 );
 
+-- Heure des séances dans l'agenda, choisie par le joueur. Sans heure choisie : 18 h, pendant 1 h.
+-- program_id vide = exercices que le joueur s'ajoute. usual : heure habituelle à partir de day, pour les jours sans heure à eux.
+create table if not exists public.times (
+  program_id uuid references public.programs on delete cascade,
+  day        date not null,
+  usual      boolean not null default false,
+  hour       time not null,
+  minutes    integer not null check (minutes between 15 and 720),
+  constraint one_time unique nulls not distinct (program_id, day, usual),
+  constraint same_day check (extract(epoch from hour) / 60 + minutes <= 1440)
+);
+
+-- Lien secret de l'agenda, le même pour le joueur et l'entraîneur (voir calendar_events). zone : fuseau horaire des heures.
+create table if not exists public.calendar (
+  token      uuid primary key default gen_random_uuid(),
+  zone       text not null default 'Europe/Paris',
+  created_at timestamptz not null default now()
+);
+
 -- ---------- fonctions ----------
 create or replace function public.my_role() returns text
 language sql stable security definer set search_path = ''
@@ -269,9 +288,68 @@ as $$
     'unplaced', (select coalesce(sum(missing), 0) from weeks))
   from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'coach' where w.token = watcher
 $$;
-revoke all on function public.start_watch(), public.stop_watch(uuid), public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date) from public, anon, authenticated;
-grant execute on function public.start_watch(), public.stop_watch(uuid) to authenticated;
-grant execute on function public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date) to anon, authenticated;
+-- Agenda (Google Agenda...) : donne le lien secret commun, en crée un s'il n'y en a pas. renew : nouveau lien, l'ancien ne marche plus.
+create or replace function public.calendar_link(zone text, renew boolean default false) returns uuid
+language plpgsql security definer set search_path = ''
+as $$
+declare t uuid; z text := calendar_link.zone;
+begin
+  if public.my_role() is null then raise exception 'accès refusé' using errcode = '42501'; end if;
+  if not exists (select 1 from pg_catalog.pg_timezone_names n where n.name = z) then z := 'Europe/Paris'; end if;
+  if renew then delete from public.calendar where true; end if;
+  update public.calendar c set zone = z where true returning c.token into t;
+  if t is null then insert into public.calendar (zone) values (z) returning token into t; end if;
+  return t;
+end $$;
+
+-- Séances de 60 jours en arrière à 180 jours en avant, pour la fonction « calendar » (supabase/functions/calendar).
+-- Une séance = un programme ou les exercices ajoutés par le joueur, un jour donné. Même calcul que agendaDay dans stats.js.
+-- Heures en UTC. Rien si le lien est inconnu.
+create or replace function public.calendar_events(link uuid) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  with cal as (
+    select c.zone, (now() at time zone c.zone)::date as today from public.calendar c where c.token = link
+  ), days as (
+    select c.today + i as d from cal c cross join generate_series(-60, 180) i
+  ), steps as (
+    select p.id, (s->>'from')::date as first, coalesce((s->>'to')::date, 'infinity') as last, s->'days' as days, (s->>'per_week')::int as per_week
+    from public.programs p cross join lateral jsonb_array_elements(p.schedule) s
+  ), items as (
+    select x.program_id, g.d, x.name, x.position, x.id, coalesce(n.done, false) as done
+    from public.exercises x cross join days g left join public.entries n on n.exercise_id = x.id and n.day = g.d
+    where n.day is not null or (g.d >= x.from_day and (x.until_day is null or g.d <= x.until_day) and (x.program_id is null or exists (
+      select 1 from steps t where t.id = x.program_id and g.d between t.first and t.last and (
+        t.days @> to_jsonb(extract(dow from g.d)::int)
+        or (t.per_week is not null and exists (select 1 from public.sessions z where z.program_id = t.id and z.day = g.d))))))
+  ), events as (
+    select i.program_id, i.d, jsonb_agg(jsonb_build_object('name', i.name, 'done', i.done) order by i.position, i.id) as exercises
+    from items i group by i.program_id, i.d
+  ), timed as (
+    select e.*, coalesce(p.name, 'Exercices ajoutés') as title, h.hour, h.minutes, (e.d + h.hour)::timestamp as starts
+    from events e left join public.programs p on p.id = e.program_id
+    cross join lateral (
+      select z.hour, z.minutes from (
+        select t.hour, t.minutes, case when t.usual then 1 else 0 end as rank, t.day from public.times t
+        where t.program_id is not distinct from e.program_id and (t.day = e.d or (t.usual and t.day <= e.d))
+        union all select time '18:00', 60, 2, null) z
+      order by z.rank, z.day desc limit 1) h
+  )
+  select jsonb_build_object('zone', c.zone, 'events', coalesce((
+    select jsonb_agg(jsonb_build_object(
+      'id', coalesce(e.program_id::text, 'extra') || '-' || to_char(e.d, 'YYYYMMDD'),
+      'day', e.d, 'title', e.title, 'hour', to_char(e.hour, 'HH24:MI'), 'minutes', e.minutes,
+      'start', to_char((e.starts at time zone c.zone) at time zone 'UTC', 'YYYYMMDD"T"HH24MISS"Z"'),
+      'end', to_char(((e.starts + make_interval(mins => e.minutes)) at time zone c.zone) at time zone 'UTC', 'YYYYMMDD"T"HH24MISS"Z"'),
+      'exercises', e.exercises) order by e.starts, e.title)
+    from timed e), '[]'))
+  from cal c
+$$;
+
+revoke all on function public.start_watch(), public.stop_watch(uuid), public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date),
+  public.calendar_link(text, boolean), public.calendar_events(uuid) from public, anon, authenticated;
+grant execute on function public.start_watch(), public.stop_watch(uuid), public.calendar_link(text, boolean) to authenticated;
+grant execute on function public.last_comment(uuid), public.last_extra(uuid), public.day_report(uuid, date), public.calendar_events(uuid) to anon, authenticated;
 
 -- ---------- droits ----------
 alter table public.profiles  enable row level security;
@@ -283,15 +361,18 @@ alter table public.goals     enable row level security;
 alter table public.sessions  enable row level security;
 alter table public.library   enable row level security; -- remplie par keep_exercise
 alter table public.watchers  enable row level security; -- aucun accès direct
+alter table public.times     enable row level security;
+alter table public.calendar  enable row level security; -- aucun accès direct
 
-revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions, public.library, public.watchers
-  from anon, authenticated;
+revoke all on public.profiles, public.programs, public.exercises, public.entries, public.comments, public.goals, public.sessions, public.library, public.watchers,
+  public.times, public.calendar from anon, authenticated;
 grant select, insert on public.profiles to authenticated;
 grant update (name) on public.profiles to authenticated;
 grant select, insert, update, delete on public.programs, public.exercises, public.goals to authenticated;
 grant select, insert, update on public.entries to authenticated;
 grant select on public.library to authenticated;
 grant select, insert, delete on public.comments, public.sessions to authenticated;
+grant select, insert, update, delete on public.times to authenticated;
 
 drop policy if exists "lire" on public.profiles;
 create policy "lire" on public.profiles for select to authenticated
@@ -306,7 +387,7 @@ create policy "changer son nom" on public.profiles for update to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library'] loop
+  foreach t in array array['programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library', 'times'] loop
     execute format('drop policy if exists "lire" on public.%I', t);
     execute format('create policy "lire" on public.%I for select to authenticated using ((select public.my_role()) is not null)', t);
   end loop;
@@ -335,6 +416,9 @@ create policy "modifier" on public.entries for update to authenticated
 
 drop policy if exists "joueur planifie" on public.sessions;
 create policy "joueur planifie" on public.sessions for all to authenticated
+  using ((select public.my_role()) = 'player') with check ((select public.my_role()) = 'player');
+drop policy if exists "joueur choisit l'heure" on public.times;
+create policy "joueur choisit l'heure" on public.times for all to authenticated
   using ((select public.my_role()) = 'player') with check ((select public.my_role()) = 'player');
 
 -- ---------- vidéos et messages audio (privés, 50 Mo par fichier) ----------
