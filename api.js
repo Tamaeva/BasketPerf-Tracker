@@ -216,9 +216,11 @@ class Demo {
     const list = this.data[table];
     const same = r => table === 'entries' ? r.exercise_id === row.exercise_id && r.day === row.day : r.id === row.id;
     let saved = list.find(same);
-    if (!saved) list.push(saved = { ...EMPTY[table], created_at: new Date().toISOString() });
+    if (!saved) list.push(saved = { ...EMPTY[table], created_at: new Date().toISOString(), ...(table === 'programs' && { owner: this.role }) });
     if (table === 'entries' && 'video_path' in row) saved.video_at = row.video_path ? new Date().toISOString() : null;
+    const owner = saved.owner;
     Object.assign(saved, row);
+    if (table === 'programs') saved.owner = owner; // comme program_owner dans supabase.sql
     if (table === 'entries') saved.done = isDone(this.data.exercises.find(e => e.id === row.exercise_id), saved);
     if (table === 'exercises') this.keep(saved);
     if (table === 'programs') this.data.library.forEach(l => { if (l.program_id === saved.id) l.program_name = saved.name; });
@@ -227,7 +229,7 @@ class Demo {
   }
   // liste de tous les exercices donnés par l'entraîneur (keep_exercise dans supabase.sql)
   keep(ex) {
-    if (!ex.program_id) return;
+    if (!ex.program_id || this.data.programs.find(p => p.id === ex.program_id)?.owner === 'player') return;
     const { name, type, details, note, video_required, goal_text, goal_pct, demo_youtube = null, demo_start = 0 } = ex, list = this.data.library;
     let item = list.find(l => l.exercise_id === ex.id);
     if (!item) list.push(item = { exercise_id: ex.id, program_id: ex.program_id, program_name: this.data.programs.find(p => p.id === ex.program_id).name });
@@ -289,7 +291,7 @@ class Demo {
 }
 
 const EMPTY = {
-  profiles: {}, programs: { note: '', schedule: [], archived_on: null }, exercises: {}, comments: { body: '', audio_path: null }, goals: { note: '', deadline: null, achieved_on: null },
+  profiles: {}, programs: { note: '', schedule: [], archived_on: null, owner: 'coach' }, exercises: {}, comments: { body: '', audio_path: null }, goals: { note: '', deadline: null, achieved_on: null },
   entries: { made: 0, attempts: 0, reps_out: 0, reps_back: 0, amount: 0, checked: false, video_path: null, video_size: 0, video_at: null, done: false },
 };
 

@@ -210,13 +210,13 @@ function header() {
 }
 const tabsFor = () => role === 'coach'
   ? [['jour', 'Séances'], ['programmes', 'Programmes'], ['planning', 'Agenda'], ['suivi', 'Suivi'], ['compte', 'Compte']]
-  : [['jour', "Aujourd'hui"], ['planning', 'Agenda'], ['suivi', 'Suivi'], ['compte', 'Compte']];
+  : [['jour', "Aujourd'hui"], ['programmes', 'Programmes'], ['planning', 'Agenda'], ['suivi', 'Suivi'], ['compte', 'Compte']];
 
 let shown = null;
 function render() {
   if (!role || !data) return;
   pendingRender = false;
-  const [page = '', a, b] = location.hash.slice(1).split('/'), tab = { exo: 'jour', programme: role === 'coach' ? 'programmes' : 'planning' }[page] || page || 'jour';
+  const [page = '', a, b] = location.hash.slice(1).split('/'), tab = { exo: 'jour', programme: 'programmes' }[page] || page || 'jour';
   $('tabs').hidden = false;
   $('tabs').replaceChildren(...tabsFor().map(([id, text]) => el('a', { href: '#' + id, textContent: text, 'aria-current': id === tab ? 'page' : null })));
   header();
@@ -227,7 +227,7 @@ function render() {
     compte: accountView,
     programme: () => programView(a),
     planning: () => { const [v, d] = VIEWS[a] ? [a, b] : ['semaine', a]; return agendaView(v, validDay(d) ? d : today()); },
-    ...(role === 'coach' && { programmes: programsView }),
+    programmes: programsView,
   };
   main.className = page === 'suivi' ? 'stats' : page === 'planning' ? 'agenda' : '';
   main.replaceChildren(...(views[page] || views.jour)().flat().filter(Boolean));
@@ -330,10 +330,13 @@ function dayView(day) {
 
 // entraîneur : ce que le joueur s'est ajouté depuis une semaine, jusqu'à ce que l'exercice soit ouvert
 function newExtrasPanel() {
-  const read = seen(), list = data.exercises.filter(x => isExtra(x) && Date.now() - Date.parse(x.created_at) < 7 * 864e5 && !read.includes('ajout|' + x.id)).sort((a, b) => a.created_at < b.created_at ? 1 : -1);
+  const read = seen(), recent = x => Date.now() - Date.parse(x.created_at) < 7 * 864e5;
+  const list = [...data.exercises.filter(x => isExtra(x) && recent(x) && !read.includes('ajout|' + x.id)).map(x => ({ at: x.created_at, href: `#exo/${x.id}/${x.from_day}`, text: `${x.name}, ${shortDate(x.from_day)}` })),
+    ...data.programs.filter(p => p.owner === 'player' && recent(p) && !read.includes('prog|' + p.id)).map(p => ({ at: p.created_at, href: '#programme/' + p.id, text: `Programme : ${p.name}` }))]
+    .sort((a, b) => a.at < b.at ? 1 : -1);
   if (!list.length) return null;
-  return el('section', { className: 'panel' }, el('h2', { textContent: `${playerName()} s'est ajouté ${plural(list.length, 'exercice')}` }),
-    el('ul', { className: 'links' }, list.slice(0, 5).map(x => el('li', {}, el('a', { href: `#exo/${x.id}/${x.from_day}`, textContent: `${x.name}, ${shortDate(x.from_day)}` })))));
+  return el('section', { className: 'panel' }, el('h2', { textContent: `Nouveau chez ${playerName()} (${list.length})` }),
+    el('ul', { className: 'links' }, list.slice(0, 5).map(x => el('li', {}, el('a', { href: x.href, textContent: x.text })))));
 }
 
 /* ---------- le joueur s'ajoute un exercice ---------- */
@@ -897,31 +900,37 @@ function planText(p) {
 }
 const isOver = p => Boolean(p.archived_on) || (currentPlan(p)?.to || '9') < today();
 const activeExercises = p => data.exercises.filter(e => e.program_id === p.id && (!e.until_day || e.until_day >= today()));
+// l'entraîneur modifie tous les programmes, le joueur seulement ceux qu'il a créés
+const canEdit = p => role === 'coach' || p.owner === 'player';
+const ownerText = p => p.owner === 'player' ? (role === 'coach' ? `Créé par ${playerName()}` : 'Créé par toi') : '';
 
 function programsView() {
   const item = p => el('li', {}, el('a', { className: 'card', href: '#programme/' + p.id }, el('span', { className: 'body' }, el('b', { textContent: p.name }),
-    el('span', { className: 'muted', textContent: planText(p) })), el('span', { className: 'state', textContent: plural(activeExercises(p).length, 'exercice') })));
+    el('span', { className: 'muted', textContent: planText(p) }), ownerText(p) && el('span', { className: 'muted', textContent: ownerText(p) })),
+    el('span', { className: 'state', textContent: plural(activeExercises(p).length, 'exercice') })));
   const live = data.programs.filter(p => !isOver(p)), over = data.programs.filter(isOver);
   return [api.outdated && el('p', { className: 'notice', textContent: 'La base de données doit être mise à jour : relance supabase.sql dans Supabase (voir INSTALLATION.md).' }),
     goalsPanel(), el('div', { className: 'title' }, el('h2', { textContent: 'Programmes' }), button('Créer un programme', () => programForm(), 'primary')),
     live.length ? el('ul', { className: 'cards' }, live.map(item)) : el('section', { className: 'empty' }, el('h2', { textContent: 'Aucun programme en cours' }),
-      el('p', { textContent: 'Un programme regroupe des exercices à faire un jour précis ou chaque semaine.' })),
+      el('p', { textContent: 'Un programme regroupe des exercices à faire un jour précis ou chaque semaine.' + (role === 'player' ? ' Ton entraîneur sera prévenu de ceux que tu crées.' : '') })),
     over.length > 0 && el('details', { className: 'numbers' }, el('summary', { textContent: `Programmes terminés (${over.length})` }), el('ul', { className: 'cards' }, over.map(item)))];
 }
 
 function programView(id) {
   const p = data.programs.find(x => x.id === id);
   if (!p) return missing("Ce programme n'existe plus");
-  const list = activeExercises(p), coach = role === 'coach', week = weekPlan(data, p, weekStart(today()));
+  const list = activeExercises(p), coach = canEdit(p), week = weekPlan(data, p, weekStart(today()));
+  if (role === 'coach' && p.owner === 'player') markSeen('prog|' + p.id);
   const moveUp = async (btn, i) => {
     const order = [...list];
     [order[i - 1], order[i]] = [order[i], order[i - 1]];
     if (await attempt(btn, async () => { for (const [n, ex] of order.entries()) if (ex.position !== n) await api.put('exercises', { ...ex, position: n }); })) refresh();
   };
-  return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Agenda'),
+  return [back('#programmes', 'Programmes'),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) }),
+      ownerText(p) && el('p', { className: 'muted', textContent: ownerText(p) }),
       currentPlan(p)?.per_week && week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
-    p.note && el('p', { className: 'instruction', textContent: p.note }), !coach && notifs.programToggle(p),
+    p.note && el('p', { className: 'instruction', textContent: p.note }), role === 'player' && notifs.programToggle(p),
     list.length ? el('ol', { className: 'cards' }, list.map((ex, i) => el('li', { className: 'card' },
       el('span', { className: 'body' }, el('b', { textContent: ex.name }), el('span', { className: 'muted', textContent: `${typeName(ex)} : ${target(ex)}${ex.video_required ? ', vidéo obligatoire' : ''}${ex.demo_path || ex.demo_youtube ? ', avec démonstration' : ''}` }),
         ex.type === 'panier' && el('span', { className: 'muted', textContent: zoneName(ex.details.x, ex.details.y) }), goalText(ex) && el('span', { className: 'muted', textContent: 'Objectif : ' + goalText(ex) })),
@@ -995,7 +1004,7 @@ function programForm(p) {
   const onceBox = field('Jour', el('input', { type: 'date', name: 'date', value: once ? plan.from : today() }));
   const weekBox = el('fieldset', {}, el('legend', { textContent: "Jours d'entraînement" }),
     el('div', { className: 'days' }, DAYS.map(([n, t]) => el('label', {}, el('input', { type: 'checkbox', name: 'days', value: n, checked: Boolean(plan && !once && plan.days.includes(n)) }), el('span', { textContent: t })))));
-  const countBox = field('Jours par semaine', numberInput('per_week', { min: 1, max: 7, value: plan?.per_week ?? 3 }), 'Le joueur choisit lui-même ces jours dans son agenda.');
+  const countBox = field('Jours par semaine', numberInput('per_week', { min: 1, max: 7, value: plan?.per_week ?? 3 }), role === 'coach' ? 'Le joueur choisit lui-même ces jours dans son agenda.' : 'Tu choisis toi-même ces jours dans ton agenda.');
   const rangeBox = el('div', { className: 'pair' }, field('Début', el('input', { type: 'date', name: 'from', value: plan && !once ? plan.from : today() })), field('Fin (facultatif)', el('input', { type: 'date', name: 'to', value: plan && !once && plan.to || '' })));
   const toggle = v => { onceBox.hidden = v !== 'once'; weekBox.hidden = v !== 'week'; countBox.hidden = v !== 'count'; rangeBox.hidden = v === 'once'; };
   toggle(mode);
@@ -1088,7 +1097,8 @@ function parseYoutube(link) {
 }
 const youtubeLink = ex => `https://www.youtube.com/watch?v=${ex.demo_youtube}${ex.demo_start ? `&t=${ex.demo_start}s` : ''}`;
 
-function demoPicker(ex) {
+// upload faux (joueur) : lien YouTube seulement, la vidéo déjà mise par l'entraîneur reste
+function demoPicker(ex, upload = true) {
   let blob = null;
   const start = ex?.demo_path ? 'video' : ex?.demo_youtube ? 'youtube' : 'none';
   const state = el('p', { className: 'muted', textContent: ex?.demo_path ? `Vidéo actuelle gardée (${megabytes(ex.demo_size)}).` : 'Aucune vidéo choisie. 50 Mo maximum.' });
@@ -1100,14 +1110,14 @@ function demoPicker(ex) {
   };
   const file = el('input', { type: 'file', accept: 'video/*', hidden: true, onchange: e => { if (e.target.files[0]) take(e.target.files[0]); } });
   const boxes = {
-    video: el('div', { className: 'stack' }, state, el('div', { className: 'row' }, button('Filmer', async () => { const b = await recorder('video'); if (b) take(b); }),
+    video: el('div', { className: 'stack' }, state, upload && el('div', { className: 'row' }, button('Filmer', async () => { const b = await recorder('video'); if (b) take(b); }),
       button('Choisir une vidéo', () => { file.value = ''; file.click(); }), file), bar),
     youtube: field('Lien YouTube', el('input', { name: 'youtube', inputMode: 'url', maxLength: 300, value: ex?.demo_youtube ? youtubeLink(ex) : '', placeholder: 'https://youtu.be/…' })),
   };
   const toggle = v => { for (const k in boxes) boxes[k].hidden = k !== v; };
   toggle(start);
   const node = el('fieldset', { className: 'stack' }, el('legend', { textContent: 'Vidéo de démonstration (facultatif)' }),
-    choice('demo', [['none', 'Aucune'], ['video', 'Vidéo'], ['youtube', 'YouTube']], start, e => toggle(e.target.value)), boxes.video, boxes.youtube);
+    choice('demo', [['none', 'Aucune'], (upload || ex?.demo_path) && ['video', upload ? 'Vidéo' : "Vidéo de l'entraîneur"], ['youtube', 'YouTube']].filter(Boolean), start, e => toggle(e.target.value)), boxes.video, boxes.youtube);
 
   // champs à enregistrer, sans rien envoyer : une erreur de saisie doit sortir avant l'envoi
   const read = f => {
@@ -1145,15 +1155,15 @@ const dropDemos = list => { const paths = list.map(e => e.demo_path).filter(Bool
 function exerciseForm(p, ex, day) {
   const d = ex?.details || {}, type = ex?.type || 'panier';
   const pos = positionPicker(type === 'panier' ? d : {}), seq = sequencePicker(type === 'dribble' ? d.sequence : ['G', 'D', 'G']);
-  const own = !p, demo = demoPicker(ex);
+  const own = !p, mine = role === 'player', demo = demoPicker(ex, !mine);
   const other = type === 'dribble' && Boolean(ex) && !DISTANCES.includes(d.distance);
   const free = field('Distance précise', el('input', { name: 'freeDistance', maxLength: 60, value: other ? d.distance : '' }));
   free.hidden = !other;
   const labels = [...new Set(['Footing', 'Musculation', 'Gainage', 'Étirements', ...data.exercises.filter(e => e.type === 'autre').map(e => e.details.label)])];
   const boxes = {
-    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field(own ? 'Nombre de lancers (facultatif)' : 'Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
+    panier: el('div', { className: 'stack' }, pos.node, el('div', { className: 'pair' }, field(mine ? 'Nombre de lancers (facultatif)' : 'Lancers obligatoires (facultatif)', numberInput('shots', { min: 1, value: d.shots ?? '' })),
       field('Réussite visée en % (facultatif)', numberInput('pct', { min: 1, max: 100, value: ex?.goal_pct ?? '' }))),
-    el('small', { className: 'muted', textContent: own ? 'Le compteur s’arrête à ce nombre. Sans nombre, tu tires autant que tu veux.' : 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
+    el('small', { className: 'muted', textContent: mine ? 'Le compteur s’arrête à ce nombre. Sans nombre, tu tires autant que tu veux.' : 'Le joueur ne peut pas dépasser ce nombre. Sans nombre, il tire autant qu’il veut.' })),
     dribble: el('div', { className: 'stack' }, field('Distance', el('select', { name: 'distance', onchange: e => { free.hidden = e.target.value !== ''; } },
       DISTANCES.map(t => new Option(t, t, false, t === (d.distance || 'Largeur du terrain'))), new Option('Autre distance', '', false, other))), free, seq.node,
     el('div', { className: 'pair' }, field("Fois à l'aller", numberInput('out', { value: d.out ?? 4 })), field('Fois au retour', numberInput('back', { value: d.back ?? 4 })))),
@@ -1161,7 +1171,7 @@ function exerciseForm(p, ex, day) {
       el('datalist', { id: 'labels' }, labels.map(v => el('option', { value: v }))),
       el('div', { className: 'pair' }, field('Quantité (facultatif)', el('input', { type: 'number', name: 'amount', min: 0, step: 'any', inputMode: 'decimal', value: d.amount ?? '' })),
         field('Unité', el('input', { name: 'unit', maxLength: 20, list: 'units', value: d.unit || 'min' }))),
-      el('small', { className: 'muted', textContent: own ? 'Sans quantité, tu coches simplement une case.' : 'Sans quantité, le joueur coche simplement une case.' }), el('datalist', { id: 'units' }, ['min', 'km', 'séries', 'répétitions'].map(v => el('option', { value: v })))),
+      el('small', { className: 'muted', textContent: mine ? 'Sans quantité, tu coches simplement une case.' : 'Sans quantité, le joueur coche simplement une case.' }), el('datalist', { id: 'units' }, ['min', 'km', 'séries', 'répétitions'].map(v => el('option', { value: v })))),
   };
   const toggle = v => { for (const k in boxes) boxes[k].hidden = k !== v; };
   toggle(type);
@@ -1170,16 +1180,16 @@ function exerciseForm(p, ex, day) {
     field('Nom', el('input', { name: 'name', maxLength: 80, value: ex?.name || '', placeholder: 'Tirs à 3 points, aile droite' })),
     used ? el('p', { className: 'muted', textContent: 'Type : ' + TYPES[type] }) : choice('type', Object.entries(TYPES), type, e => toggle(e.target.value)),
     ...Object.values(boxes),
-    field(own ? 'Remarque (facultatif)' : 'Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
+    field(mine ? 'Remarque (facultatif)' : 'Consigne (facultatif)', el('textarea', { name: 'note', rows: 2, maxLength: 1000, value: ex?.note || '' })),
     ...(own ? [] : [demo.node,
-    el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), "Vidéo du joueur obligatoire pour valider l'exercice"),
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'video', checked: Boolean(ex?.video_required) }), mine ? "Vidéo obligatoire pour valider l'exercice" : "Vidéo du joueur obligatoire pour valider l'exercice"),
     field("Objectif de l'exercice (facultatif)", el('input', { name: 'goal', maxLength: 120, value: ex?.goal_text || '' })),
     field("Délai de l'objectif (facultatif)", el('input', { type: 'date', name: 'deadline', value: ex?.goal_deadline || '' }))]),
   ], async f => {
     const t = used ? type : f.get('type');
     if (!textOf(f, 'name')) refuse("Donne un nom à l'exercice.");
     let details;
-    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, own ? 'Nombre de lancers' : 'Lancers obligatoires') : null };
+    if (t === 'panier') details = { ...pos.point, shots: textOf(f, 'shots') ? wholeOf(f, 'shots', 1, mine ? 'Nombre de lancers' : 'Lancers obligatoires') : null };
     else if (t === 'dribble') {
       details = { distance: f.get('distance') || textOf(f, 'freeDistance') || refuse('Indique la distance.'), sequence: seq.seq, out: wholeOf(f, 'out', 0, "Fois à l'aller"), back: wholeOf(f, 'back', 0, 'Fois au retour') };
       if (!seq.seq.length) refuse("Compose l'enchaînement avec les boutons Gauche et Droite.");
@@ -1279,7 +1289,7 @@ window.appBack = () => {
   if (dialog.open) { closeDialog(); return true; }
   const [page, a, b] = location.hash.slice(1).split('/');
   if (page === 'exo') go('jour/' + b);
-  else if (page === 'programme') go(role === 'coach' ? 'programmes' : 'planning');
+  else if (page === 'programme') go('programmes');
   else if (role && page && (page !== 'jour' || a)) go('jour');
   else return false;
   return true;
