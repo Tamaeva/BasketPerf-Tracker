@@ -2,13 +2,21 @@
 
 Programme d'entraînement de basket partagé entre un entraîneur et un joueur, sur le web et en application Android.
 
-- **Entraîneur** : crée les programmes, peut modifier ceux du joueur, et les exercices (paniers, dribbles, autres), ajoute si besoin une démonstration (vidéo ou lien YouTube), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
+- **Entraîneur** : crée les programmes, peut modifier ceux du joueur, et les exercices (panier, dribble, passe, jeu de pieds, défense, rebond, autre), ajoute si besoin une démonstration (vidéo ou lien YouTube), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
 - **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, place ses séances dans son agenda et choisit leur heure, se crée des programmes, s'ajoute des exercices, compte ses paniers, envoie ses vidéos.
-- **Les deux** : agenda jour, semaine ou mois, lien iCal pour Google Agenda, assiduité, précision, carte de tir, volume et suivi par exercice.
+- **Les deux** : agenda jour, semaine ou mois, lien iCal pour Google Agenda, assiduité, précision au tir, carte de tir, réussite par geste et par main, volume et suivi par exercice.
 
 Un programme a des jours fixes, un nombre de jours par semaine que le joueur place lui-même, ou un seul jour. Une séance jamais placée compte comme manquée à la fin de la semaine.
 
 L'agenda ressemble à Google Agenda : une séance par programme et par jour, à l'heure choisie par le joueur (18 h pendant 1 h tant qu'il n'a rien choisi). Une heure peut valoir pour un seul jour, ou devenir l'heure habituelle à partir d'aujourd'hui ; le passé ne bouge pas. Le joueur et l'entraîneur ont le même lien iCal, à ajouter s'ils le veulent dans leur Google Agenda, qui le relit quelques fois par jour.
+
+Chaque exercice a une catégorie :
+- **Panier** : un geste (tir, lancer franc, lay-up, reverse, euro step, floater, bras roulé, dunk, claquette), une main si elle compte, une position, des réussis sur des lancers.
+- **Dribble** : en aller-retour (distance et enchaînement gauche/droite), sur place ou en parcours (geste, main, un ou deux ballons, durée ou nombre).
+- **Passe**, **Jeu de pieds** (avec le pied de pivot), **Défense**, **Rebond** : un geste au choix, puis des réussis sur des essais, une quantité, ou une simple case.
+- **Autre** : footing, musculation… une quantité ou une case.
+
+La précision au tir et la carte de tir ne comptent que les tirs et les lancers francs ; les finitions, passes et rebonds ont leur propre ligne dans « Réussite par geste ».
 
 Pour les paniers, le nombre de lancers fixé par l'entraîneur ne peut pas être dépassé. Sans nombre, le joueur tire autant qu'il veut et coche « J'ai fini mes lancers ».
 
