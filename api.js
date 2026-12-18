@@ -2,7 +2,7 @@
 /* Accès aux données. Deux versions avec les mêmes fonctions :
    Cloud (Supabase, partagé entre l'entraîneur et le joueur) et Demo (exemple, dans ce navigateur). */
 
-const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library'];
+const TABLES = ['profiles', 'programs', 'exercises', 'entries', 'comments', 'goals', 'sessions', 'library', 'times'];
 const MAX_FILE = 50 * 1024 * 1024;
 const uuid = () => crypto.randomUUID ? crypto.randomUUID()
   : '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c => (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16));
@@ -119,7 +119,7 @@ class Cloud {
     let outdated = false;
     // tables ajoutées plus tard : l'application reste utilisable tant que supabase.sql n'a pas été relancé
     const recent = (table, order) => this.rows(table, order).catch(e => { if (e.status !== 404) throw e; outdated = true; return []; });
-    const [profiles, programs, exercises, changed, comments, goals, sessions, library] = await Promise.all([
+    const [profiles, programs, exercises, changed, comments, goals, sessions, library, times] = await Promise.all([
       this.rows('profiles', 'role.asc'),
       this.rows('programs', 'created_at.asc,id.asc'),
       this.rows('exercises', 'position.asc,id.asc'),
@@ -128,12 +128,13 @@ class Cloud {
       this.rows('goals', 'created_at.asc,id.asc'),
       recent('sessions', 'day.asc,program_id.asc'),
       recent('library', 'created_at.asc,exercise_id.asc'),
+      recent('times', 'program_id.asc,day.asc'),
     ]);
     this.outdated = outdated;
     const entries = new Map((last ? previous.entries : []).map(e => [e.exercise_id + e.day, e]));
     changed.forEach(e => entries.set(e.exercise_id + e.day, e));
     const known = new Set(exercises.map(e => e.id));
-    return { profiles, programs, exercises, comments, goals, sessions, library, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
+    return { profiles, programs, exercises, comments, goals, sessions, library, times, entries: [...entries.values()].filter(e => known.has(e.exercise_id)) };
   }
   async put(table, row) {
     const onConflict = table === 'entries' ? 'exercise_id,day' : 'id';
@@ -155,6 +156,19 @@ class Cloud {
     return this.call('/rest/v1/sessions?on_conflict=program_id,day', this.json('POST', { program_id, day }, { Prefer: 'resolution=ignore-duplicates,return=minimal' }));
   }
   unplace(program_id, day) { return this.call(`/rest/v1/sessions?program_id=eq.${program_id}&day=eq.${day}`, { method: 'DELETE' }); }
+  // heure d'une séance ; usual : heure habituelle à partir de day. program_id vide : exercices ajoutés par le joueur.
+  setTime(program_id, day, hour, minutes, usual = false) {
+    return this.call('/rest/v1/times?on_conflict=program_id,day,usual', this.json('POST', { program_id, day, usual, hour, minutes }, { Prefer: 'resolution=merge-duplicates,return=minimal' }));
+  }
+  // retire les heures propres à chaque jour à partir de from : ces jours prennent l'heure habituelle
+  clearTimes(program_id, from) {
+    return this.call(`/rest/v1/times?program_id=${program_id ? 'eq.' + program_id : 'is.null'}&usual=eq.false&day=gte.${from}`, { method: 'DELETE' });
+  }
+  // lien secret de l'agenda, commun au joueur et à l'entraîneur
+  async calendarLink(renew = false) {
+    const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Paris';
+    return `${this.base}/functions/v1/calendar?link=${await this.rpc('calendar_link', { zone, renew })}`;
+  }
   remove(table, id) { return this.call(`/rest/v1/${table}?id=eq.${id}`, { method: 'DELETE' }); }
 
   async upload(path, blob, onProgress) {
@@ -192,6 +206,7 @@ class Demo {
     this.urls = new Map();
     this.data = store.get('bp-demo') || sampleData();
     this.data.sessions ||= []; // exemples enregistrés par une ancienne version
+    this.data.times ||= [];
     if (!this.data.library) { this.data.library = []; this.data.exercises.forEach(ex => this.keep(ex)); }
   }
   save() { if (!store.set('bp-demo', this.data)) throw new ApiError("Ce navigateur n'a plus de place.", 400); }
@@ -229,11 +244,22 @@ class Demo {
     this.save();
   }
   async place(program_id, day) { await this.unplace(program_id, day); this.data.sessions.push({ program_id, day }); this.save(); }
+  async setTime(program_id, day, hour, minutes, usual = false) {
+    const t = this.data.times.filter(x => x.program_id !== program_id || x.day !== day || x.usual !== usual);
+    this.data.times = [...t, { program_id, day, usual, hour, minutes }];
+    this.save();
+  }
+  async clearTimes(program_id, from) {
+    this.data.times = this.data.times.filter(x => x.program_id !== program_id || x.usual || x.day < from);
+    this.save();
+  }
+  async calendarLink() { throw new ApiError("Le lien d'agenda marche avec ton serveur Supabase, pas en démonstration.", 400); }
   async remove(table, id) {
     const d = this.data;
     d[table] = d[table].filter(r => r.id !== id);
     d.exercises = d.exercises.filter(e => !e.program_id || d.programs.some(p => p.id === e.program_id));
     d.sessions = d.sessions.filter(s => d.programs.some(p => p.id === s.program_id));
+    d.times = d.times.filter(t => !t.program_id || d.programs.some(p => p.id === t.program_id));
     for (const t of ['entries', 'comments']) d[t] = d[t].filter(r => d.exercises.some(e => e.id === r.exercise_id));
     this.save();
   }
@@ -306,6 +332,7 @@ function sampleData() {
   return {
     profiles: [{ role: 'coach', user_id: 'coach', name: 'Coach' }, { role: 'player', user_id: 'player', name: 'Joueur' }],
     programs, exercises, entries,
+    times: [{ program_id: 'p1', day: start, usual: true, hour: '17:30', minutes: 75 }, { program_id: 'p2', day: start, usual: true, hour: '07:30', minutes: 45 }],
     sessions: Array.from({ length: 62 }, (_, n) => day(n - 62)).filter(d => [1, 3, 5].includes(asDate(d).getDay())).map(d => ({ program_id: 'p2', day: d })),
     comments: [{ ...EMPTY.comments, id: 'c1', exercise_id: 'e1', day: last.day, body: 'Bonne séance. Termine ton geste, le poignet doit rester cassé après le lâcher.', created_at: last.day + 'T20:00:00Z' }],
     goals: [{ ...EMPTY.goals, id: 'g1', title: 'Passer à 45 % à 3 points', note: 'Le volume avant la vitesse.', deadline: day(21) }],

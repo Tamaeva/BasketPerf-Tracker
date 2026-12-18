@@ -73,6 +73,26 @@ function dayReport(data, day) {
   return { planned: list.length, done: list.filter(i => i.entry?.done).length, unplaced: data.programs.reduce((n, p) => n + unplacedOn(data, p, day), 0) };
 }
 
+/* ---------- agenda ---------- */
+// heure d'une séance : celle de ce jour, sinon l'heure habituelle du programme à cette date, sinon 18 h pendant 1 h
+const DEFAULT_TIME = { hour: '18:00', minutes: 60 };
+function timeOf(data, programId, day) {
+  const mine = (data.times || []).filter(t => (t.program_id || null) === (programId || null));
+  const t = mine.find(x => !x.usual && x.day === day) || mine.filter(x => x.usual && x.day <= day).sort((a, b) => a.day < b.day ? 1 : -1)[0];
+  return t ? { hour: t.hour.slice(0, 5), minutes: t.minutes } : DEFAULT_TIME;
+}
+const minutesOf = hour => +hour.slice(0, 2) * 60 + +hour.slice(3, 5);
+const hourOf = minutes => `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+// séances d'un jour : une par programme, plus une pour les exercices ajoutés par le joueur. Même calcul que calendar_events dans supabase.sql.
+function agendaDay(data, day) {
+  const list = dayList(data, day);
+  const groups = data.programs.map(p => ({ p, items: list.filter(i => i.ex.program_id === p.id) })).concat({ p: null, items: list.filter(i => isExtra(i.ex)) });
+  return groups.filter(g => g.items.length).map(({ p, items }) => {
+    const t = timeOf(data, p?.id, day), start = minutesOf(t.hour);
+    return { p, day, items, ...t, start, end: start + t.minutes, title: p ? p.name : 'Exercices ajoutés', done: items.every(i => i.entry?.done) };
+  }).sort((a, b) => a.start - b.start || a.title.localeCompare(b.title));
+}
+
 /* ---------- calculs ---------- */
 const sum = (list, get) => list.reduce((t, x) => t + get(x), 0);
 const ratio = (a, b) => b ? 100 * a / b : null;
