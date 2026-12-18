@@ -123,7 +123,7 @@ function compute(data, from) {
   }
   const period = days.filter(d => d.day >= begin);
   const entries = data.entries.filter(e => e.day >= begin && e.day <= now).map(e => ({ ...e, ex: byId.get(e.exercise_id) }));
-  const shots = entries.filter(e => e.ex.type === 'panier' && e.attempts);
+  const shots = entries.filter(e => isShot(e.ex) && e.attempts);
 
   const span = period.length, size = span <= 14 ? 'day' : span <= 190 ? 'week' : 'month';
   const bucketOf = d => size === 'day' ? d : size === 'month' ? d.slice(0, 7) + '-01' : weekStart(d);
@@ -157,8 +157,16 @@ function compute(data, from) {
     return { ex: list.find(x => !isExtra(x)) || list[list.length - 1], planned: items.length, done: items.filter(i => i.entry?.done).length, rate: ratio(sum(own, e => e.made), sum(own, e => e.attempts)) };
   }).filter(r => r.planned);
 
+  // réussite par geste et par main, pour tout ce qui se compte en réussis sur essais
+  const moves = new Map();
+  for (const e of entries.filter(e => isCount(e.ex) && e.attempts)) {
+    const k = typeName(e.ex.type === 'panier' && !e.ex.details.move ? { ...e.ex, details: { ...e.ex.details, move: 'Tir' } } : e.ex);
+    if (!moves.has(k)) moves.set(k, { name: k, made: 0, attempts: 0 });
+    moves.get(k).made += e.made; moves.get(k).attempts += e.attempts;
+  }
+
   return {
-    size, streak, perExercise, buckets: [...buckets.values()], spots: [...spots.values()],
+    size, streak, perExercise, moves: [...moves.values()].sort((a, b) => b.attempts - a.attempts), buckets: [...buckets.values()], spots: [...spots.values()],
     planned: sum(period, d => d.planned), done: sum(period, d => d.done),
     made: sum(shots, e => e.made), attempts: sum(shots, e => e.attempts), reps: sum(entries, e => e.reps_out + e.reps_back),
   };
@@ -321,7 +329,7 @@ function statsView(data, period, onPeriod) {
   const every = { day: 'par jour', week: 'par semaine', month: 'par mois' }[size], col = { day: 'Jour', week: 'Semaine', month: 'Mois' }[size];
   const select = el('select', { id: 'period', onchange: e => onPeriod(e.target.value) }, PERIODS.map(([v, t]) => new Option(t, v, false, v === period)));
   const head = el('div', { className: 'filter' }, el('label', { htmlFor: 'period', textContent: 'Période' }), select);
-  if (!s.planned && !s.attempts) return [head, el('section', { className: 'empty' }, el('h2', { textContent: 'Pas encore de résultats' }),
+  if (!s.planned && !s.attempts && !s.moves.length) return [head, el('section', { className: 'empty' }, el('h2', { textContent: 'Pas encore de résultats' }),
     el('p', { textContent: 'Les courbes apparaîtront après le premier exercice enregistré sur cette période.' }))];
 
   const tile = (value, label, note) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: value }), el('small', { textContent: note }));
@@ -331,7 +339,7 @@ function statsView(data, period, onPeriod) {
 
   const out = [head, el('dl', { className: 'tiles' },
     tile(pct(ratio(s.done, s.planned)), 'Assiduité', `${s.done} sur ${plural(s.planned, 'exercice')}`),
-    tile(pct(ratio(s.made, s.attempts)), 'Précision', `${nf0.format(s.made)} sur ${nf0.format(s.attempts)} lancers`),
+    tile(pct(ratio(s.made, s.attempts)), 'Précision au tir', `${nf0.format(s.made)} sur ${nf0.format(s.attempts)} lancers`),
     tile(nf0.format(s.streak), 'Série en cours', s.streak >= 2 ? 'jours complets de suite' : 'jour complet'),
     tile(nf0.format(s.reps), 'Enchaînements de dribble', 'aller et retour'))];
 
@@ -347,14 +355,19 @@ function statsView(data, period, onPeriod) {
     panel(`Lancers ${every}`,
       timeChart({ kind: 'bar', size, label: `Lancers ${every}`, points: series(b => b.attempts, b => 'lancers') }),
       table([col, 'Lancers'], rows(b => [b.attempts]))));
+  if (s.moves.length) out.push(panel('Réussite par geste',
+    el('p', { className: 'hint', textContent: 'Tirs, finitions, passes, rebonds… séparés par geste et par main. La précision au tir et la carte de tir ne comptent que les tirs et les lancers francs.' }),
+    el('div', { className: 'scroll', tabIndex: 0, role: 'region', 'aria-label': 'Réussite par geste' }, el('table', {},
+      el('thead', {}, el('tr', {}, ['Geste', 'Réussis', 'Essais', 'Réussite'].map(h => el('th', { scope: 'col', textContent: h })))),
+      el('tbody', {}, s.moves.map(m => el('tr', {}, [m.name, nf0.format(m.made), nf0.format(m.attempts), pct(ratio(m.made, m.attempts))].map(c => el('td', { textContent: c })))))))));
   if (s.reps) out.push(panel(`Enchaînements de dribble ${every}`,
     timeChart({ kind: 'bar', size, label: `Enchaînements de dribble ${every}`, points: series(b => b.reps, b => 'enchaînements') }),
     table([col, 'Enchaînements'], rows(b => [b.reps]))));
 
   out.push(el('section', { className: 'panel wide' }, el('h2', { textContent: 'Par exercice' }),
     el('div', { className: 'scroll', tabIndex: 0, role: 'region', 'aria-label': 'Suivi par exercice' }, el('table', {},
-      el('thead', {}, el('tr', {}, ['Exercice', 'Faits', 'Assiduité', 'Précision', 'Objectif'].map(h => el('th', { scope: 'col', textContent: h })))),
-      el('tbody', {}, s.perExercise.map(r => el('tr', {}, [r.ex.name, `${r.done} sur ${r.planned}`, pct(ratio(r.done, r.planned)), r.ex.type === 'panier' ? pct(r.rate) : '–',
+      el('thead', {}, el('tr', {}, ['Exercice', 'Faits', 'Assiduité', 'Réussite', 'Objectif'].map(h => el('th', { scope: 'col', textContent: h })))),
+      el('tbody', {}, s.perExercise.map(r => el('tr', {}, [r.ex.name, `${r.done} sur ${r.planned}`, pct(ratio(r.done, r.planned)), isCount(r.ex) ? pct(r.rate) : '–',
         !r.ex.goal_pct ? '–' : r.rate != null && r.rate >= r.ex.goal_pct ? `${pct(r.ex.goal_pct)} atteint` : `${pct(r.ex.goal_pct)} visé`].map(c => el('td', { textContent: c })))))))));
   return out;
 }
