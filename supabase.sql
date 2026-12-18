@@ -2,8 +2,8 @@
 -- À coller dans Supabase > SQL Editor, puis « Run ». Peut être relancé sans perte.
 --
 -- Deux comptes au maximum ont accès aux données : un entraîneur et un joueur.
---   entraîneur : programmes, exercices, démonstrations, objectifs, commentaires
---   joueur     : ses résultats, ses vidéos, son planning et les exercices qu'il s'ajoute
+--   entraîneur : tous les programmes, exercices, démonstrations, objectifs, commentaires
+--   joueur     : ses résultats, ses vidéos, son agenda, ses propres programmes et les exercices qu'il s'ajoute
 -- « Exercice fait » est calculé ici (entry_rules), jamais par le téléphone.
 
 -- ---------- tables ----------
@@ -56,6 +56,12 @@ alter table public.exercises drop constraint if exists demo_format;
 alter table public.exercises add constraint demo_format check (
   (demo_path is null or demo_path like 'demos/%') and
   (demo_youtube is null or demo_youtube ~ '^[A-Za-z0-9_-]{11}$') and demo_start >= 0);
+
+-- Programme créé par le joueur pour lui-même (owner = 'player') : l'entraîneur le voit, peut le modifier, et il est prévenu.
+-- owner est fixé par la base (program_owner), jamais par le téléphone.
+alter table public.programs add column if not exists owner text not null default 'coach';
+alter table public.programs drop constraint if exists program_owner;
+alter table public.programs add constraint program_owner check (owner in ('coach', 'player'));
 
 -- Exercice ajouté par le joueur à une de ses journées : sans programme, un seul jour.
 -- source_id : l'exercice de l'entraîneur repris (voir library), vide si le joueur l'a inventé.
@@ -197,7 +203,7 @@ begin
   insert into public.library (exercise_id, program_id, program_name, exercise)
   select new.id, p.id, p.name, jsonb_build_object('name', new.name, 'type', new.type, 'details', new.details, 'note', new.note, 'video_required', new.video_required,
     'goal_text', new.goal_text, 'goal_pct', new.goal_pct, 'demo_youtube', new.demo_youtube, 'demo_start', new.demo_start)
-  from public.programs p where p.id = new.program_id
+  from public.programs p where p.id = new.program_id and p.owner = 'coach'
   on conflict (exercise_id) do update set exercise = excluded.exercise;
   return null;
 end $$;
@@ -208,7 +214,17 @@ begin
   update public.library set program_name = new.name where program_id = new.id;
   return null;
 end $$;
-revoke all on function public.keep_exercise(), public.keep_program_name() from public, anon, authenticated;
+create or replace function public.program_owner() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  new.owner := case when tg_op = 'UPDATE' then old.owner else coalesce(public.my_role(), new.owner) end;
+  return new;
+end $$;
+revoke all on function public.keep_exercise(), public.keep_program_name(), public.program_owner() from public, anon, authenticated;
+drop trigger if exists program_owner on public.programs;
+create trigger program_owner before insert or update on public.programs
+  for each row execute function public.program_owner();
 drop trigger if exists keep_exercise on public.exercises;
 create trigger keep_exercise after insert or update on public.exercises
   for each row when (new.program_id is not null) execute function public.keep_exercise();
@@ -252,11 +268,13 @@ as $$
   from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'player' where w.token = watcher
 $$;
 
--- entraîneur : date du dernier exercice ajouté par le joueur, même principe
+-- entraîneur : date du dernier exercice ajouté ou programme créé par le joueur, même principe
 create or replace function public.last_extra(watcher uuid) returns bigint
 language sql stable security definer set search_path = ''
 as $$
-  select coalesce((select floor(extract(epoch from max(x.created_at)) * 1000) from public.exercises x where x.program_id is null), 0)::bigint
+  select coalesce(floor(extract(epoch from greatest(
+    (select max(x.created_at) from public.exercises x where x.program_id is null),
+    (select max(g.created_at) from public.programs g where g.owner = 'player'))) * 1000), 0)::bigint
   from public.watchers w join public.profiles p on p.user_id = w.user_id and p.role = 'coach' where w.token = watcher
 $$;
 
@@ -406,6 +424,27 @@ create policy "joueur s'ajoute un exercice" on public.exercises for insert to au
 drop policy if exists "joueur retire son exercice" on public.exercises; -- tant qu'il n'a rien noté
 create policy "joueur retire son exercice" on public.exercises for delete to authenticated
   using ((select public.my_role()) = 'player' and program_id is null and not exists (select 1 from public.entries n where n.exercise_id = exercises.id));
+
+drop policy if exists "joueur gère ses programmes" on public.programs;
+create policy "joueur gère ses programmes" on public.programs for all to authenticated
+  using ((select public.my_role()) = 'player' and owner = 'player') with check ((select public.my_role()) = 'player' and owner = 'player');
+-- exercices des programmes du joueur ; il n'envoie pas de vidéo de démonstration, mais garde celle de l'entraîneur
+create or replace function public.demo_of(exercise uuid) returns text
+language sql stable security definer set search_path = ''
+as $$ select x.demo_path from public.exercises x where x.id = exercise $$;
+revoke all on function public.demo_of(uuid) from public, anon;
+grant execute on function public.demo_of(uuid) to authenticated;
+drop policy if exists "joueur crée dans ses programmes" on public.exercises;
+create policy "joueur crée dans ses programmes" on public.exercises for insert to authenticated
+  with check ((select public.my_role()) = 'player' and demo_path is null and program_id in (select g.id from public.programs g where g.owner = 'player'));
+drop policy if exists "joueur modifie dans ses programmes" on public.exercises;
+create policy "joueur modifie dans ses programmes" on public.exercises for update to authenticated
+  using ((select public.my_role()) = 'player' and program_id in (select g.id from public.programs g where g.owner = 'player'))
+  with check ((select public.my_role()) = 'player' and program_id in (select g.id from public.programs g where g.owner = 'player')
+    and (demo_path is null or demo_path = (select public.demo_of(id))));
+drop policy if exists "joueur supprime dans ses programmes" on public.exercises;
+create policy "joueur supprime dans ses programmes" on public.exercises for delete to authenticated
+  using ((select public.my_role()) = 'player' and program_id in (select g.id from public.programs g where g.owner = 'player'));
 
 drop policy if exists "joueur ajoute" on public.entries;
 create policy "joueur ajoute" on public.entries for insert to authenticated
