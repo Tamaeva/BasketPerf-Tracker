@@ -1,5 +1,5 @@
 'use strict';
-/* Écrans. Adresses : #jour, #jour/2026-01-31, #exo/<id>/<jour>, #programmes, #programme/<id>, #planning, #planning/<lundi>, #suivi, #compte */
+/* Écrans. Adresses : #jour, #jour/2026-01-31, #exo/<id>/<jour>, #programmes, #programme/<id>, #planning/<jour|semaine|mois>/<date>, #suivi, #compte */
 
 const $ = id => document.getElementById(id);
 const main = $('main'), dialog = $('dialog'), recordDialog = $('recordDialog'), inApp = Boolean(window.BasketPerfApp);
@@ -50,7 +50,7 @@ async function start() {
     api.onSignedOut = () => { toast('Ta session a expiré. Reconnecte-toi.'); showLogin(); };
     data = store.get('bp-cache'); // derniers résultats connus, pour ouvrir l'application sans réseau
     if (data && data.owner !== api.userId) data = null;
-    if (data) { data.sessions ||= []; data.library ||= []; } // cache d'une ancienne version
+    if (data) { data.sessions ||= []; data.library ||= []; data.times ||= []; } // cache d'une ancienne version
     if (data) enter();
   }
   await sync(true);
@@ -209,8 +209,8 @@ function header() {
     : !online ? (waiting ? 'Hors connexion, résultats gardés' : 'Hors connexion') : waiting ? 'Enregistrement…' : me.name;
 }
 const tabsFor = () => role === 'coach'
-  ? [['jour', 'Séances'], ['programmes', 'Programmes'], ['suivi', 'Suivi'], ['compte', 'Compte']]
-  : [['jour', "Aujourd'hui"], ['planning', 'Planning'], ['suivi', 'Suivi'], ['compte', 'Compte']];
+  ? [['jour', 'Séances'], ['programmes', 'Programmes'], ['planning', 'Agenda'], ['suivi', 'Suivi'], ['compte', 'Compte']]
+  : [['jour', "Aujourd'hui"], ['planning', 'Agenda'], ['suivi', 'Suivi'], ['compte', 'Compte']];
 
 let shown = null;
 function render() {
@@ -226,9 +226,10 @@ function render() {
     suivi: () => statsView(data, period, v => { period = v; render(); $('period').focus(); }),
     compte: accountView,
     programme: () => programView(a),
-    ...(role === 'coach' ? { programmes: programsView } : { planning: () => planningView(validDay(a) ? a : today()) }),
+    planning: () => { const [v, d] = VIEWS[a] ? [a, b] : ['semaine', a]; return agendaView(v, validDay(d) ? d : today()); },
+    ...(role === 'coach' && { programmes: programsView }),
   };
-  main.className = page === 'suivi' ? 'stats' : '';
+  main.className = page === 'suivi' ? 'stats' : page === 'planning' ? 'agenda' : '';
   main.replaceChildren(...(views[page] || views.jour)().flat().filter(Boolean));
   if (shown !== null && shown !== location.hash) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
   shown = location.hash;
@@ -314,7 +315,7 @@ function dayView(day) {
     el('a', { className: 'btn', href: '#jour/' + addDays(day, 1), 'aria-label': 'Jour suivant', textContent: '›' })));
   if (!list.length) out.push(el('section', { className: 'empty' }, el('h2', { textContent: 'Rien de prévu ce jour-là' }),
     role === 'coach' ? [el('p', { textContent: 'Ajoute des exercices dans un programme pour remplir cette journée.' }), el('a', { className: 'btn primary', href: '#programmes', textContent: 'Voir les programmes' })]
-      : [el('p', { textContent: 'Place tes séances dans ton planning, ou ajoute toi-même un exercice à cette journée.' }), el('a', { className: 'btn', href: '#planning/' + day, textContent: 'Voir mon planning' })]));
+      : [el('p', { textContent: 'Place tes séances dans ton planning, ou ajoute toi-même un exercice à cette journée.' }), el('a', { className: 'btn', href: '#planning/jour/' + day, textContent: 'Voir mon agenda' })]));
   else out.push(
     el('p', { className: 'count' }, el('b', { textContent: `${done} sur ${list.length}` }), list.length >= 2 ? ' exercices faits' : ' exercice fait'),
     ...groups.map(({ p, items }) => el('section', { className: 'group' },
@@ -385,54 +386,194 @@ function unreadPanel() {
     el('ul', { className: 'links' }, list.slice(0, 5).map(([id, day]) => el('li', {}, el('a', { href: `#exo/${id}/${day}`, textContent: `${data.exercises.find(x => x.id === id)?.name}, ${shortDate(day)}` })))));
 }
 
-/* ---------- planning du joueur ---------- */
-const weekText = monday => monday === weekStart(today()) ? 'Cette semaine' : `Semaine du ${shortDate(monday)}`;
+/* ---------- agenda : jour, semaine, mois ---------- */
+const weekText = monday => monday === weekStart(today()) ? 'cette semaine' : `la semaine du ${shortDate(monday)}`;
 const hasResult = (p, day) => data.entries.some(e => e.day === day && data.exercises.some(x => x.id === e.exercise_id && x.program_id === p.id));
 // programmes de la semaine dont le joueur choisit les jours
 const freePrograms = monday => data.programs.map(p => ({ p, ...weekPlan(data, p, monday) })).filter(w => w.quota);
+// semaine où l'on peut encore placer des séances : la semaine en cours et les suivantes
+const toPlace = monday => monday >= weekStart(today()) ? freePrograms(monday).filter(w => w.placed.length < w.quota) : [];
+const isPlaced = (p, day) => Boolean(p) && data.sessions.some(s => s.program_id === p.id && s.day === day);
 
 // ce qui reste à placer cette semaine, avec un raccourci pour aujourd'hui
 function toPlacePanel(day) {
-  const left = freePrograms(weekStart(day)).filter(w => w.placed.length < w.quota);
+  const left = toPlace(weekStart(day));
   if (!left.length) return null;
   return el('section', { className: 'panel stack' }, el('h2', { textContent: 'À placer cette semaine' }),
     left.map(w => el('div', { className: 'place' }, el('p', {}, el('b', { textContent: w.p.name }), ` ${plural(w.quota - w.placed.length, 'séance')}`),
       w.days.includes(day) && !w.placed.includes(day) && button("Faire aujourd'hui", async e => { if (await attempt(e.currentTarget, () => api.place(w.p.id, day))) refresh(); }, '', { 'aria-label': `Faire ${w.p.name} aujourd'hui` }))),
-    el('div', { className: 'row' }, el('a', { className: 'btn', href: '#planning', textContent: 'Choisir mes jours' })));
+    el('div', { className: 'row' }, el('a', { className: 'btn', href: '#planning/semaine/' + day, textContent: "Ouvrir l'agenda" })));
 }
 
-function planningView(day) {
-  const monday = weekStart(day), open = monday >= weekStart(today()), free = freePrograms(monday);
-  const long = d => asDate(d).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
-  const out = [el('div', { className: 'daynav' },
-    el('a', { className: 'btn', href: '#planning/' + addDays(monday, -7), 'aria-label': 'Semaine précédente', textContent: '‹' }),
-    el('h2', { textContent: weekText(monday) }),
-    el('a', { className: 'btn', href: '#planning/' + addDays(monday, 7), 'aria-label': 'Semaine suivante', textContent: '›' }))];
-  for (const w of free) {
-    const full = w.placed.length >= w.quota;
-    const toggle = async e => {
-      const box = e.target, d = box.value, on = box.checked;
-      if (!await attempt(box, () => on ? api.place(w.p.id, d) : api.unplace(w.p.id, d))) { box.checked = !on; return; }
-      await refresh();
-      $(box.id)?.focus();
-    };
-    out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: w.p.name }),
-      el('fieldset', { className: 'stack' }, el('legend', { textContent: `${w.placed.length} sur ${plural(w.quota, 'jour')} ${w.placed.length >= 2 || w.quota >= 2 ? 'choisis' : 'choisi'}` }),
-        el('div', { className: 'days' }, weekDays(monday).map((d, i) => {
-          const on = w.placed.includes(d);
-          return el('label', {}, el('input', { type: 'checkbox', id: `${w.p.id}-${i}`, value: d, checked: on, 'aria-label': long(d), onchange: toggle,
-            disabled: !open || !w.days.includes(d) || (on ? hasResult(w.p, d) : full) }), el('span', {}, DAYS[i][1], el('small', { textContent: asDate(d).getDate() })));
-        }))),
-      open && el('p', { className: 'muted', textContent: full ? 'Décoche un jour pour en choisir un autre. Un jour déjà commencé ne bouge plus.' : 'Touche les jours où tu veux faire ce programme.' })));
-  }
-  out.push(el('ul', { className: 'cards week' }, weekDays(monday).map(d => {
-    const list = dayList(data, d), done = list.filter(i => i.entry?.done).length;
-    const names = data.programs.filter(p => list.some(i => i.ex.program_id === p.id)).map(p => p.name).concat(list.some(i => isExtra(i.ex)) ? 'Ajouté par toi' : []).join(', ');
-    return el('li', {}, el('a', { className: 'card' + (list.length && done === list.length ? ' done' : ''), href: '#jour/' + d, 'aria-current': d === today() ? 'date' : null },
-      el('span', { className: 'body' }, el('b', { textContent: dayName(d) }), el('span', { className: 'muted', textContent: names || 'Repos' })),
-      list.length > 0 && el('span', { className: 'state', textContent: d > today() ? plural(list.length, 'exercice') : `${done} sur ${list.length}` })));
-  })));
+const VIEWS = { jour: 'Jour', semaine: 'Semaine', mois: 'Mois' };
+// une couleur par programme, gris pour les exercices ajoutés par le joueur ; texte blanc lisible sur chacune
+const COLORS = ['#1F5FBF', '#0B7A45', '#8E24AA', '#B5470B', '#00796B', '#AD1457', '#3949AB', '#6D4C41'];
+const colorOf = p => p ? COLORS[Math.max(0, data.programs.indexOf(p)) % COLORS.length] : '#5F6673';
+const HOUR = 48; // hauteur d'une heure dans la grille, en pixels
+const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 240, 300];
+const durationText = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ' ' + String(m % 60).padStart(2, '0') : ''}`;
+const spoken = hour => `${+hour.slice(0, 2)} h${hour.slice(3, 5) === '00' ? '' : ' ' + hour.slice(3, 5)}`; // 08:30 -> 8 h 30
+const rangeText = e => `${spoken(e.hour)} à ${spoken(hourOf(e.end))}`;
+const capital = s => s[0].toUpperCase() + s.slice(1);
+const monthStart = (day, n = 0) => { const d = asDate(day.slice(0, 8) + '01'); d.setMonth(d.getMonth() + n); return isoDay(d); };
+
+function agendaView(view, day) {
+  const monday = weekStart(day), link = (v, d) => `#planning/${v}/${d}`;
+  const [prev, next] = view === 'mois' ? [monthStart(day, -1), monthStart(day, 1)] : [-1, 1].map(n => addDays(day, n * (view === 'jour' ? 1 : 7)));
+  const sunday = addDays(monday, 6), long = { day: 'numeric', month: 'long', year: 'numeric' };
+  const title = view === 'mois' ? capital(asDate(day).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))
+    : view === 'jour' ? dayName(day)
+    : `${monday.slice(0, 7) === sunday.slice(0, 7) ? asDate(monday).getDate() : shortDate(monday)} – ${asDate(sunday).toLocaleDateString('fr-FR', long)}`;
+  const out = [el('div', { className: 'calbar' },
+    el('div', { className: 'row' }, el('a', { className: 'btn', href: link(view, today()), textContent: "Aujourd'hui" }),
+      el('a', { className: 'btn arrow', href: link(view, prev), 'aria-label': { jour: 'Jour précédent', semaine: 'Semaine précédente', mois: 'Mois précédent' }[view], textContent: '‹' }),
+      el('a', { className: 'btn arrow', href: link(view, next), 'aria-label': { jour: 'Jour suivant', semaine: 'Semaine suivante', mois: 'Mois suivant' }[view], textContent: '›' })),
+    el('h2', { textContent: title }),
+    el('nav', { className: 'views', 'aria-label': 'Affichage' }, Object.entries(VIEWS).map(([v, text]) => el('a', { href: link(v, day), textContent: text, 'aria-current': v === view ? 'page' : null }))))];
+  if (role === 'player' && view !== 'mois') out.push(placeBar(monday));
+  out.push(view === 'mois' ? monthGrid(day) : timeGrid(view === 'jour' ? [day] : weekDays(monday)));
+  if (role === 'player' && view !== 'mois') out.push(el('p', { className: 'muted', textContent: 'Touche un créneau libre pour placer une séance, ou une séance pour changer son heure.' }));
   return out;
+}
+
+function placeBar(monday) {
+  const left = toPlace(monday);
+  if (!left.length) return null;
+  return el('section', { className: 'panel stack' }, el('h2', { textContent: `À placer ${weekText(monday)}` }),
+    el('ul', { className: 'picks' }, left.map(w => el('li', { className: 'place' }, el('p', {}, el('b', { textContent: w.p.name }), el('small', { className: 'muted', textContent: `${plural(w.quota - w.placed.length, 'séance')} sur ${w.quota} à placer` })),
+      button('Placer', () => placeDialog(monday, null, w.p), 'small', { 'aria-label': `Placer une séance ${w.p.name}` })))));
+}
+
+// séances qui se chevauchent : côte à côte, comme dans Google Agenda
+function lanes(events) {
+  const out = [];
+  let group = [], end = -1;
+  const close = () => { const n = Math.max(...group.map(g => g.lane)) + 1; group.forEach(g => { g.lanes = n; }); group = []; end = -1; };
+  for (const e of events) {
+    if (group.length && e.start >= end) close();
+    const used = group.filter(g => g.e.end > e.start).map(g => g.lane);
+    let lane = 0;
+    while (used.includes(lane)) lane++;
+    const g = { e, lane };
+    group.push(g); out.push(g);
+    end = Math.max(end, e.end);
+  }
+  if (group.length) close();
+  return out;
+}
+
+function timeGrid(days) {
+  const now = new Date(), all = days.map(d => agendaDay(data, d)), px = m => m * HOUR / 60 + 'px';
+  const cols = days.map((d, i) => {
+    const col = el('div', { className: 'col' + (d === today() ? ' today' : '') });
+    if (role === 'player') col.onclick = e => { if (e.target === col) placeDialog(weekStart(d), d, null, hourOf(Math.min(23 * 60, Math.floor(e.offsetY / HOUR * 2) * 30))); };
+    for (const { e, lane, lanes: n } of lanes(all[i])) {
+      col.append(el('button', { type: 'button', className: 'event' + (e.done ? ' done' : e.day < today() ? ' past' : ''), onclick: () => eventDialog(e),
+        style: `top:${px(e.start)};height:${px(Math.max(e.minutes, 20))};left:${100 * lane / n}%;width:${100 / n}%;--c:${colorOf(e.p)}`,
+        'aria-label': `${e.title}, ${dayName(e.day)}, de ${rangeText(e)}${e.done ? ', fait' : ''}` },
+      el('b', { textContent: (e.done ? '✓ ' : '') + e.title }), el('small', { textContent: `${e.hour} – ${hourOf(e.end)}` })));
+    }
+    if (d === today()) col.append(el('i', { className: 'now', style: `top:${px(now.getHours() * 60 + now.getMinutes())}` }));
+    return col;
+  });
+  const hours = el('div', { className: 'hours', 'aria-hidden': 'true' }, Array.from({ length: 23 }, (_, h) => el('span', { style: `top:${px((h + 1) * 60)}`, textContent: `${h + 1} h` })));
+  const head = el('div', { className: 'calhead' }, el('span'), days.map(d => el('a', { href: (days.length > 1 ? '#planning/jour/' : '#jour/') + d, 'aria-current': d === today() ? 'date' : null,
+    'aria-label': days.length > 1 ? `Voir ${dayName(d).toLowerCase()}` : `Ouvrir la journée : ${dayName(d).toLowerCase()}` },
+    el('small', { textContent: asDate(d).toLocaleDateString('fr-FR', { weekday: 'short' }).replace('.', '') }), el('b', { textContent: asDate(d).getDate() }))));
+  const box = el('section', { className: 'cal' + (role === 'player' ? ' edit' : ''), style: `--cols:${days.length};--hour:${HOUR}px`, 'aria-label': 'Agenda' }, head, el('div', { className: 'calbody' }, hours, cols));
+  // ouvre sur la matinée, ou plus tôt s'il y a une séance avant
+  const first = Math.min(7 * 60, ...all.flat().map(e => e.start));
+  setTimeout(() => { box.scrollTop = Math.max(0, first - 30) * HOUR / 60; });
+  return box;
+}
+
+function monthGrid(day) {
+  const month = day.slice(0, 7), cells = [];
+  for (let d = weekStart(monthStart(day)); d.slice(0, 7) <= month || cells.length % 7; d = addDays(d, 1)) {
+    const events = agendaDay(data, d), shown = events.slice(0, 3);
+    cells.push(el('a', { className: 'mday' + (d.slice(0, 7) !== month ? ' other' : ''), href: '#planning/jour/' + d, 'aria-current': d === today() ? 'date' : null,
+      'aria-label': `${dayName(d)} : ${events.length ? events.map(e => `${e.title} à ${spoken(e.hour)}`).join(', ') : 'rien de prévu'}` },
+    el('b', { textContent: asDate(d).getDate() }),
+    el('ul', {}, shown.map(e => el('li', { className: e.done ? 'done' : '', style: `--c:${colorOf(e.p)}` }, el('span', { textContent: e.hour }), ' ' + (e.done ? '✓ ' : '') + e.title))),
+    events.length > shown.length && el('small', { textContent: `+${events.length - shown.length}` })));
+  }
+  return el('section', { className: 'month' }, el('div', { className: 'mhead', 'aria-hidden': 'true' }, DAYS.map(([, name]) => el('span', { textContent: name }))), el('div', { className: 'mgrid' }, cells));
+}
+
+function eventDialog(e) {
+  const player = role === 'player' && !api.outdated, placed = isPlaced(e.p, e.day), fixed = !e.p || !placed;
+  openDialog(e.title, el('div', { className: 'stack' },
+    el('p', { className: 'time', textContent: `${dayName(e.day)}, de ${rangeText(e)}` }),
+    el('p', { className: 'muted', textContent: `${e.items.filter(i => i.entry?.done).length} sur ${plural(e.items.length, 'exercice')} ${e.items.length >= 2 ? 'faits' : 'fait'}` }),
+    el('ul', { className: 'links' }, e.items.map(i => el('li', {}, el('a', { href: `#exo/${i.ex.id}/${e.day}`, textContent: (i.entry?.done ? '✓ ' : '') + i.ex.name })))),
+    player && !fixed && el('p', { className: 'muted', textContent: 'Séance placée par toi dans ta semaine.' }),
+    el('div', { className: 'actions' },
+      player && placed && !hasResult(e.p, e.day) && button("Retirer de l'agenda", async ev => {
+        if (confirm(`Retirer la séance ${e.title} de ${dayName(e.day).toLowerCase()} ?`) && await attempt(ev.currentTarget, () => api.unplace(e.p.id, e.day))) { closeDialog(); refresh('Séance retirée.'); }
+      }, 'danger'),
+      el('a', { className: 'btn', href: '#jour/' + e.day, textContent: 'Ouvrir la journée' }),
+      player && button("Changer l'heure", () => timeDialog(e), 'primary'),
+      button('Fermer', closeDialog))));
+}
+
+// champs communs : début, durée, et « garder cette heure »
+function timeFields(hour, minutes, p) {
+  const list = DURATIONS.includes(minutes) ? DURATIONS : [...DURATIONS, minutes].sort((a, b) => a - b);
+  return [el('div', { className: 'pair' },
+    field('Début', el('input', { type: 'time', name: 'hour', value: hour, step: 300, required: true })),
+    field('Durée', el('select', { name: 'minutes' }, list.map(m => el('option', { value: m, textContent: durationText(m), selected: m === minutes }))))),
+  el('label', { className: 'check' }, el('input', { type: 'checkbox', name: 'always' }), p ? `Même heure pour les prochaines séances ${p.name}` : 'Même heure pour les prochains exercices que tu ajoutes')];
+}
+function readTime(f) {
+  const hour = textOf(f, 'hour'), minutes = Number(f.get('minutes'));
+  if (!/^\d\d:\d\d$/.test(hour)) refuse('Choisis une heure de début.');
+  if (minutesOf(hour) + minutes > 1440) refuse('La séance doit finir avant minuit.');
+  return { hour, minutes, always: Boolean(f.get('always')) };
+}
+// enregistre l'heure d'une séance ; « toujours » : devient l'heure habituelle à partir d'aujourd'hui, le passé ne bouge pas
+async function keepTime(pid, day, { hour, minutes, always }) {
+  if (!always || day < today()) await api.setTime(pid, day, hour, minutes);
+  if (!always) return;
+  await api.clearTimes(pid, today());
+  await api.setTime(pid, today(), hour, minutes, true);
+}
+
+function timeDialog(e) {
+  const pid = e.p?.id || null, w = e.p && isPlaced(e.p, e.day) && !hasResult(e.p, e.day) && e.day >= today() ? weekPlan(data, e.p, weekStart(e.day)) : null;
+  const days = w ? w.days.filter(d => d === e.day || !w.placed.includes(d)) : [];
+  formDialog(`${e.title} : changer l'heure`, [
+    days.length > 1 && field('Jour', el('select', { name: 'day' }, days.map(d => el('option', { value: d, textContent: dayName(d), selected: d === e.day })))),
+    ...timeFields(e.hour, e.minutes, e.p)], async f => {
+    const t = readTime(f), day = textOf(f, 'day') || e.day;
+    if (day !== e.day) { await api.place(pid, day); await api.unplace(pid, e.day); }
+    await keepTime(pid, day, t);
+  });
+}
+
+// placer une séance d'un programme « jours au choix ». day et hour : le créneau touché dans la grille.
+function placeDialog(monday, day, only, hour) {
+  let list = toPlace(monday).filter(w => (!only || w.p === only) && (!day || (w.days.includes(day) && !w.placed.includes(day))));
+  const extra = day && !api.outdated && el('div', { className: 'row' }, button('Ajouter plutôt un exercice à cette journée', () => { closeDialog(); extraDialog(day); }));
+  if (!list.length) {
+    return openDialog(day ? dayName(day) : 'Placer une séance', el('div', { className: 'stack' },
+      el('p', { textContent: day && agendaDay(data, day).length ? 'Ta séance est déjà prévue ce jour-là. Touche-la pour changer son heure.' : 'Aucune séance à placer ce jour-là.' }), extra,
+      el('div', { className: 'actions' }, button('Fermer', closeDialog))));
+  }
+  const daySelect = el('select', { name: 'day' }), usual = timeOf(data, list[0].p.id, day || today()), times = timeFields(hour || usual.hour, usual.minutes, list[0].p);
+  const fill = w => {
+    daySelect.replaceChildren(...w.days.filter(d => !w.placed.includes(d)).map(d => el('option', { value: d, textContent: dayName(d), selected: d === day })));
+    times[1].lastChild.nodeValue = `Même heure pour les prochaines séances ${w.p.name}`;
+  };
+  fill(list[0]);
+  formDialog('Placer une séance', [
+    list.length > 1 ? field('Programme', el('select', { name: 'program', onchange: e => fill(list.find(w => w.p.id === e.target.value)) }, list.map(w => el('option', { value: w.p.id, textContent: w.p.name }))))
+      : el('p', { className: 'time', textContent: list[0].p.name }),
+    field('Jour', daySelect), ...times, extra], async f => {
+    const w = list.find(x => x.p.id === (f.get('program') || list[0].p.id)), d = textOf(f, 'day'), t = readTime(f);
+    if (!w.days.includes(d)) refuse('Choisis un jour.');
+    await api.place(w.p.id, d);
+    await keepTime(w.p.id, d, t);
+  });
 }
 
 /* ---------- un exercice, un jour ---------- */
@@ -777,7 +918,7 @@ function programView(id) {
     [order[i - 1], order[i]] = [order[i], order[i - 1]];
     if (await attempt(btn, async () => { for (const [n, ex] of order.entries()) if (ex.position !== n) await api.put('exercises', { ...ex, position: n }); })) refresh();
   };
-  return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Planning'),
+  return [coach ? back('#programmes', 'Programmes') : back('#planning', 'Agenda'),
     el('div', { className: 'title' }, el('div', {}, el('h2', { textContent: p.name }), el('p', { className: 'muted', textContent: planText(p) }),
       currentPlan(p)?.per_week && week.quota > 0 && el('p', { className: 'muted', textContent: 'Cette semaine : ' + (week.placed.map(d => DAYS[(asDate(d).getDay() + 6) % 7][1]).join(', ') || 'aucun jour choisi') })), coach && button('Modifier', () => programForm(p))),
     p.note && el('p', { className: 'instruction', textContent: p.note }), !coach && notifs.programToggle(p),
@@ -854,7 +995,7 @@ function programForm(p) {
   const onceBox = field('Jour', el('input', { type: 'date', name: 'date', value: once ? plan.from : today() }));
   const weekBox = el('fieldset', {}, el('legend', { textContent: "Jours d'entraînement" }),
     el('div', { className: 'days' }, DAYS.map(([n, t]) => el('label', {}, el('input', { type: 'checkbox', name: 'days', value: n, checked: Boolean(plan && !once && plan.days.includes(n)) }), el('span', { textContent: t })))));
-  const countBox = field('Jours par semaine', numberInput('per_week', { min: 1, max: 7, value: plan?.per_week ?? 3 }), 'Le joueur choisit lui-même ces jours dans son planning.');
+  const countBox = field('Jours par semaine', numberInput('per_week', { min: 1, max: 7, value: plan?.per_week ?? 3 }), 'Le joueur choisit lui-même ces jours dans son agenda.');
   const rangeBox = el('div', { className: 'pair' }, field('Début', el('input', { type: 'date', name: 'from', value: plan && !once ? plan.from : today() })), field('Fin (facultatif)', el('input', { type: 'date', name: 'to', value: plan && !once && plan.to || '' })));
   const toggle = v => { onceBox.hidden = v !== 'once'; weekBox.hidden = v !== 'week'; countBox.hidden = v !== 'count'; rangeBox.hidden = v === 'once'; };
   toggle(mode);
@@ -1076,7 +1217,7 @@ function accountView() {
       e.preventDefault();
       if (name.value.trim() && await attempt(e.submitter, () => api.rename(name.value.trim()))) refresh('Prénom enregistré.');
     } }, field('Prénom', name), el('button', { className: 'btn', textContent: 'Enregistrer' })))];
-  out.push(notifs.panel());
+  out.push(notifs.panel(), calendarPanel());
   if (api.demo) out.push(el('section', { className: 'panel stack' }, el('h2', { textContent: 'Démonstration' }), el('p', { className: 'muted', textContent: 'Ces données sont des exemples, sur cet appareil seulement.' }),
     el('div', { className: 'row' }, button(role === 'coach' ? 'Voir comme joueur' : 'Voir comme entraîneur', () => { store.set('bp-demo-role', role === 'coach' ? 'player' : 'coach'); go('jour'); start(); }, 'primary'),
       button('Remettre les exemples', () => { if (confirm('Effacer tes essais et remettre les exemples ?')) { store.drop('bp-demo'); start(); } }), button('Quitter la démonstration', signOut))));
@@ -1098,6 +1239,37 @@ function accountView() {
   }
   out.push(installPanel(), el('div', { className: 'row' }, el('a', { className: 'btn', href: 'matchs.html', textContent: 'Mes stats de match' }), !api.demo && button('Se déconnecter', signOut)));
   return out;
+}
+
+// lien iCal commun : chacun choisit de l'ajouter ou non à son Google Agenda
+function calendarPanel() {
+  const mate = role === 'coach' ? playerName() : "ton entraîneur", box = el('div', { className: 'stack' });
+  const show = async (btn, renew) => {
+    if (renew && !confirm(`Créer un nouveau lien ? L'ancien ne marchera plus, ni pour toi ni pour ${mate} : il faudra ajouter le nouveau dans Google Agenda.`)) return;
+    let url;
+    if (!await attempt(btn, async () => { url = await api.calendarLink(renew); })) return;
+    const input = el('input', { readOnly: true, value: url, 'aria-label': "Lien de l'agenda", onfocus: e => e.target.select() });
+    const state = el('p', { className: 'muted', role: 'status', textContent: 'Vérification du lien…' });
+    const copy = async () => {
+      try { await navigator.clipboard.writeText(url); toast('Lien copié.'); } catch (e) { input.focus(); input.select(); toast('Le lien est sélectionné : copie-le.'); }
+    };
+    box.replaceChildren(input, el('div', { className: 'row' }, button('Copier le lien', copy, 'primary'),
+      el('a', { className: 'btn', href: 'https://calendar.google.com/calendar/r?cid=' + encodeURIComponent(url.replace(/^https:/, 'webcal:')), target: '_blank', rel: 'noopener', textContent: 'Ajouter à Google Agenda' })), state,
+    el('details', {}, el('summary', { textContent: 'Ajouter le lien à la main' }), el('ol', { className: 'steps' },
+      el('li', { textContent: 'Sur un ordinateur, ouvre Google Agenda (calendar.google.com).' }),
+      el('li', { textContent: 'À gauche, à côté de « Autres agendas », touche « + », puis « À partir de l\'URL ».' }),
+      el('li', { textContent: 'Colle le lien, puis « Ajouter l\'agenda ». Il apparaît aussi dans l\'application Google Agenda du téléphone.' }))),
+    el('div', { className: 'row' }, button('Créer un nouveau lien', e => show(e.currentTarget, true), 'danger')));
+    try {
+      const res = await fetch(url);
+      state.textContent = res.ok ? 'Le lien marche.' : "Le lien ne répond pas encore : la fonction « calendar » n'est pas installée sur Supabase (voir INSTALLATION.md).";
+    } catch (e) { state.textContent = "Le lien ne répond pas encore : la fonction « calendar » n'est pas installée sur Supabase (voir INSTALLATION.md)."; }
+  };
+  box.append(api.demo ? el('p', { className: 'muted', textContent: 'Disponible avec ton serveur Supabase, pas en démonstration.' })
+    : el('div', { className: 'row' }, button('Afficher le lien', e => show(e.currentTarget, false))));
+  return el('section', { className: 'panel stack' }, el('h2', { textContent: 'Google Agenda' }),
+    el('p', { className: 'muted', textContent: `${role === 'coach' ? `Les séances de ${playerName()}` : 'Tes séances'}, avec leurs heures, dans Google Agenda, à côté du reste. Le lien est le même pour toi et pour ${mate} : chacun l'ajoute s'il veut. Garde-le pour vous deux, il suffit pour voir les séances.` }),
+    el('p', { className: 'muted', textContent: "Google relit l'agenda quelques fois par jour : un changement fait ici peut mettre plusieurs heures à y apparaître." }), box);
 }
 
 /* ---------- événements ---------- */
