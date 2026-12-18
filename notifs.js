@@ -1,12 +1,12 @@
 'use strict';
 /* Notifications. Joueur : programme terminé, rappel d'entraînement, commentaire de l'entraîneur.
-   Entraîneur : entraînement de la veille manqué ou incomplet, exercice ajouté par le joueur.
+   Entraîneur : entraînement de la veille manqué ou incomplet, exercice ajouté ou programme créé par le joueur.
    Application Android : Android s'en charge, même application fermée (voir android/src).
    Site : seulement quand la page est ouverte. Les réglages restent sur l'appareil. */
 
 const androidApp = window.BasketPerfApp?.notify ? window.BasketPerfApp : null;
 
-const COACH_INVITE = "Un message le matin si l'entraînement de la veille n'a pas été fait en entier, et quand le joueur s'ajoute un exercice.";
+const COACH_INVITE = "Un message le matin si l'entraînement de la veille n'a pas été fait en entier, et quand le joueur s'ajoute un exercice ou un programme.";
 
 const notifs = {
   supported: Boolean(androidApp) || ('Notification' in window && 'serviceWorker' in navigator),
@@ -68,13 +68,14 @@ const notifs = {
     else this.show('commentaire', `${fresh.length} nouveaux commentaires`, `${coach} a commenté tes exercices.`, 'jour');
   },
 
-  /* ---- entraîneur : le joueur s'est ajouté un exercice ---- */
+  /* ---- entraîneur : le joueur s'est ajouté un exercice ou créé un programme ---- */
   extras() {
-    const fresh = this.fresh('extra', data.exercises.filter(isExtra));
+    const fresh = this.fresh('extra', [...data.exercises.filter(isExtra), ...data.programs.filter(p => p.owner === 'player')]);
     if (!fresh.length || !this.active || !this.prefs.extras) return;
-    const name = playerName(), x = fresh[0];
-    if (fresh.length === 1) this.show('ajout', `${name} s'est ajouté un exercice`, `${x.name}, ${dayName(x.from_day).toLowerCase()}.`, `exo/${x.id}/${x.from_day}`);
-    else this.show('ajout', `${name} s'est ajouté ${fresh.length} exercices`, fresh.map(e => e.name).join(', ') + '.', 'jour');
+    const name = playerName(), x = fresh[0], program = !('type' in x);
+    if (fresh.length === 1 && program) this.show('ajout', `${name} s'est créé un programme`, `${x.name} : ${planText(x).toLowerCase()}.`, 'programme/' + x.id);
+    else if (fresh.length === 1) this.show('ajout', `${name} s'est ajouté un exercice`, `${x.name}, ${dayName(x.from_day).toLowerCase()}.`, `exo/${x.id}/${x.from_day}`);
+    else this.show('ajout', `${name} s'est ajouté ${plural(fresh.length, 'élément')}`, fresh.map(e => e.name).join(', ') + '.', 'jour');
   },
 
   /* ---- entraîneur : journée d'hier, une seule fois, à partir de l'heure choisie ---- */
@@ -168,7 +169,7 @@ const notifs = {
       box.append(...[
         el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: prefs[key], onchange: e => { hour.hidden = !e.target.checked; this.set({ [key]: e.target.checked }); } }), coach ? 'Entraînement manqué ou incomplet' : "Rappel les jours d'entraînement"), hour,
         !coach && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: prefs.comments, onchange: e => this.set({ comments: e.target.checked }) }), 'Commentaires de ton entraîneur'),
-        coach && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: prefs.extras, onchange: e => this.set({ extras: e.target.checked }) }), "Exercice ajouté par le joueur"),
+        coach && el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: prefs.extras, onchange: e => this.set({ extras: e.target.checked }) }), "Exercice ou programme ajouté par le joueur"),
         el('p', { className: 'muted', textContent: (coach ? "Un entraînement manqué est signalé le lendemain, quand la journée est finie. " : 'Le message « programme terminé » se règle dans chaque programme. ') + (androidApp ? `Application fermée, ${coach ? 'un message' : 'un commentaire'} peut mettre 15 minutes ou plus à s'afficher.`
           : "Sur le site, tu n'es prévenu que si la page est ouverte. L'application Android te prévient aussi quand elle est fermée.") }),
         el('div', { className: 'row' }, button('Tout désactiver', () => { this.set({ on: false, later: true }); render(); }))].filter(Boolean));

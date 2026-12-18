@@ -23,7 +23,7 @@ import java.util.Locale;
 
 /**
  * Application fermée : demande de temps en temps au serveur la date du dernier commentaire (joueur),
- * la date du dernier exercice ajouté et le bilan de la veille (entraîneur). Le jeton utilisé ne donne accès à rien d'autre (voir supabase.sql).
+ * la date du dernier exercice ajouté ou programme créé et le bilan de la veille (entraîneur). Le jeton utilisé ne donne accès à rien d'autre (voir supabase.sql).
  */
 public class WatchJob extends JobService {
     private static final int ID = 1;
@@ -75,7 +75,7 @@ public class WatchJob extends JobService {
         if (p.getBoolean("comments", false) && isNew(p, "last_comment", "last-comment"))
             Notifier.show(this, "commentaire", "Nouveau commentaire", "Ton entraîneur a commenté un de tes exercices.", "jour");
         if (p.getBoolean("extras", false) && isNew(p, "last_extra", "last-extra"))
-            Notifier.show(this, "ajout", "Exercice ajouté", "Ton joueur s'est ajouté un exercice.", "jour");
+            Notifier.show(this, "ajout", "Ajout de ton joueur", "Ton joueur s'est ajouté un exercice ou un programme.", "jour");
         String hour = p.getString("reportHour", "");
         if (!hour.isEmpty()) checkYesterday(p, hour);
     }
