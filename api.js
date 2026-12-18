@@ -13,12 +13,18 @@ const store = {
   drop(key) { try { localStorage.removeItem(key); } catch (e) { /* rien à faire */ } },
 };
 
+// réussis sur tentés : les paniers, et les autres catégories comptées ainsi (measure: 'count')
+const isCount = ex => ex.type === 'panier' || ex.details.measure === 'count';
+// dribble en aller-retour, compté à l'aller et au retour
+// tir au panier : sans geste noté (exercices d'avant), tir ou lancer franc ; les finitions sont à part
+const isShot = ex => ex.type === 'panier' && ['Tir', 'Lancer franc', undefined, null].includes(ex.details.move);
+const isTrip = ex => ex.type === 'dribble' && (ex.details.mode || 'trajet') === 'trajet';
 // Règle « exercice fait ». La même existe dans supabase.sql, qui a le dernier mot.
 function isDone(ex, entry) {
   if (!entry) return false;
   const d = ex.details;
-  const reached = ex.type === 'panier' ? entry.attempts > 0 && (d.shots ? entry.attempts >= d.shots : entry.checked)
-    : ex.type === 'dribble' ? entry.reps_out >= (d.out || 0) && entry.reps_back >= (d.back || 0)
+  const reached = isCount(ex) ? entry.attempts > 0 && (d.shots ? entry.attempts >= d.shots : entry.checked)
+    : isTrip(ex) ? entry.reps_out >= (d.out || 0) && entry.reps_back >= (d.back || 0)
     : d.amount == null ? entry.checked : entry.amount >= d.amount;
   return Boolean(reached && (!ex.video_required || entry.video_at));
 }
@@ -311,6 +317,8 @@ function sampleData() {
     { id: 'e3', program_id: 'p1', name: 'Tir en sortie de dribble', type: 'panier', details: { x: .28, y: .37, shots: 20 }, video_required: true, note: 'Filme-toi de profil.' },
     { id: 'e4', program_id: 'p1', name: 'Croisés rapides', type: 'dribble', details: { distance: 'Largeur du terrain', sequence: ['G', 'D', 'G'], out: 4, back: 4 }, goal_text: 'Garder la tête levée sur tout le trajet' },
     { id: 'e5', program_id: 'p2', name: 'Footing', type: 'autre', details: { label: 'Footing', amount: 20, unit: 'min' } },
+    { id: 'e6', program_id: 'p1', name: 'Lay-up main gauche', type: 'panier', details: { x: .62, y: .2, shots: 20, move: 'Lay-up', hand: 'G' } },
+    { id: 'e7', program_id: 'p2', name: 'Passes contre le mur', type: 'passe', details: { measure: 'count', shots: 30, move: 'Poitrine à deux mains', hand: null } },
   ].map((e, i) => ({ ...base, ...e, position: i }));
   const entries = [];
   for (let n = -62; n < 0; n++) {
@@ -319,12 +327,12 @@ function sampleData() {
     for (const ex of exercises) {
       if (ex.program_id === 'p2' && ![1, 3, 5].includes(asDate(d).getDay())) continue;
       const e = { ...EMPTY.entries, exercise_id: ex.id, day: d };
-      if (ex.type === 'panier') {
-        const level = { e1: .28, e2: .62, e3: .38 }[ex.id] + .14 * week;
+      if (isCount(ex)) {
+        const level = { e1: .28, e2: .62, e3: .38, e6: .55, e7: .8 }[ex.id] + .14 * week;
         e.attempts = random() < .1 ? Math.round(ex.details.shots * .6) : ex.details.shots;
         for (let i = 0; i < e.attempts; i++) if (random() < level) e.made++;
         if (ex.video_required) e.video_at = d + 'T18:00:00Z'; // vidéo d'exemple déjà effacée
-      } else if (ex.type === 'dribble') { e.reps_out = 4; e.reps_back = random() < .15 ? 2 : 4; }
+      } else if (isTrip(ex)) { e.reps_out = 4; e.reps_back = random() < .15 ? 2 : 4; }
       else e.amount = random() < .15 ? 12 : 20 + Math.round(random() * 6);
       e.done = isDone(ex, e);
       entries.push(e);

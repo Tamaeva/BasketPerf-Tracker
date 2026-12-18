@@ -30,9 +30,13 @@ create table if not exists public.exercises (
   position       integer not null default 0,
   name           text not null check (char_length(name) between 1 and 80),
   type           text not null check (type in ('panier', 'dribble', 'autre')),
-  -- panier  : {"x":0.5,"y":0.4,"shots":50} ; shots vide = autant de lancers que le joueur veut
-  -- dribble : {"distance":"...","sequence":["G","D"],"out":4,"back":4}
-  -- autre   : {"label":"Footing","amount":20,"unit":"min"} ; amount vide = case à cocher
+  -- panier  : {"x":0.5,"y":0.4,"shots":50,"move":"Lay-up","hand":"G"} ; shots vide = autant de lancers que le joueur veut
+  -- dribble : aller-retour {"distance":"...","sequence":["G","D"],"out":4,"back":4}
+  --           sur place ou parcours {"mode":"surplace","move":"Entre les jambes","hand":"A","balls":2,"amount":30,"unit":"s"}
+  -- passe, pieds (jeu de pieds), defense, rebond, autre :
+  --           {"measure":"count","shots":20,"move":"À terre","hand":"D"} : réussis sur tentés, comme un panier
+  --           {"label":"Footing","amount":20,"unit":"min"} : quantité ; amount vide = case à cocher
+  -- move : geste ; hand : D (droite), G (gauche), A (en alternant), vide si sans importance
   details        jsonb not null default '{}',
   note           text not null default '',
   video_required boolean not null default false,
@@ -71,6 +75,10 @@ alter table public.exercises drop constraint if exists one_day_extra;
 alter table public.exercises add constraint one_day_extra check (program_id is not null or (until_day is not null and until_day = from_day));
 
 -- Tous les exercices donnés par l'entraîneur. La liste reste entière : un exercice ou un programme supprimé n'en sort pas.
+-- catégories ajoutées après la première version
+alter table public.exercises drop constraint if exists exercises_type_check;
+alter table public.exercises add constraint exercises_type_check check (type in ('panier', 'dribble', 'passe', 'pieds', 'defense', 'rebond', 'autre'));
+
 create table if not exists public.library (
   exercise_id  uuid primary key,
   program_id   uuid not null,
@@ -176,11 +184,11 @@ begin
 
   select * into ex from public.exercises where id = new.exercise_id;
   d := ex.details;
-  reached := case ex.type
-    -- nombre imposé : l'application bloque au-delà. Sans nombre, le joueur indique qu'il a fini.
-    when 'panier' then new.attempts > 0 and case when (d->>'shots') is null then new.checked
+  reached := case
+    -- réussis sur tentés. Nombre imposé : l'application bloque au-delà. Sans nombre, le joueur indique qu'il a fini.
+    when ex.type = 'panier' or d->>'measure' = 'count' then new.attempts > 0 and case when (d->>'shots') is null then new.checked
                                                  else new.attempts >= (d->>'shots')::int end
-    when 'dribble' then new.reps_out >= coalesce((d->>'out')::int, 0)
+    when ex.type = 'dribble' and coalesce(d->>'mode', 'trajet') = 'trajet' then new.reps_out >= coalesce((d->>'out')::int, 0)
                     and new.reps_back >= coalesce((d->>'back')::int, 0)
     else case when (d->>'amount') is null then new.checked
               else new.amount >= (d->>'amount')::numeric end
