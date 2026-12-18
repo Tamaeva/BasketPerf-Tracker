@@ -2,8 +2,8 @@
 <!-- À chaque nouvelle version : augmenter versionCode de 1 et changer versionName -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.github.tamaeva.basketperf"
-    android:versionCode="5"
-    android:versionName="2.4">
+    android:versionCode="6"
+    android:versionName="2.5">
   <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
   <uses-permission android:name="android.permission.INTERNET" />
   <!-- vidéos du joueur et messages audio de l'entraîneur ; demandées à la première utilisation -->
