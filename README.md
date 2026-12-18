@@ -3,10 +3,12 @@
 Programme d'entraînement de basket partagé entre un entraîneur et un joueur, sur le web et en application Android.
 
 - **Entraîneur** : crée les programmes et les exercices (paniers, dribbles, autres), ajoute si besoin une démonstration (vidéo ou lien YouTube), fixe les objectifs, regarde les vidéos, commente par écrit ou en audio.
-- **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, place ses séances dans son planning, s'ajoute des exercices, compte ses paniers, envoie ses vidéos.
-- **Les deux** : assiduité, précision, carte de tir, volume et suivi par exercice.
+- **Joueur** : voit ce qu'il a à faire dans la journée et les démonstrations, place ses séances dans son agenda et choisit leur heure, s'ajoute des exercices, compte ses paniers, envoie ses vidéos.
+- **Les deux** : agenda jour, semaine ou mois, lien iCal pour Google Agenda, assiduité, précision, carte de tir, volume et suivi par exercice.
 
 Un programme a des jours fixes, un nombre de jours par semaine que le joueur place lui-même, ou un seul jour. Une séance jamais placée compte comme manquée à la fin de la semaine.
+
+L'agenda ressemble à Google Agenda : une séance par programme et par jour, à l'heure choisie par le joueur (18 h pendant 1 h tant qu'il n'a rien choisi). Une heure peut valoir pour un seul jour, ou devenir l'heure habituelle à partir d'aujourd'hui ; le passé ne bouge pas. Le joueur et l'entraîneur ont le même lien iCal, à ajouter s'ils le veulent dans leur Google Agenda, qui le relit quelques fois par jour.
 
 Pour les paniers, le nombre de lancers fixé par l'entraîneur ne peut pas être dépassé. Sans nombre, le joueur tire autant qu'il veut et coche « J'ai fini mes lancers ».
 
@@ -23,10 +25,11 @@ Pour la mise en service, voir [INSTALLATION.md](INSTALLATION.md). Tant que `conf
 | `index.html`, `style.css` | page et apparence |
 | `config.js` | adresse du serveur |
 | `api.js` | accès aux données, démonstration |
-| `stats.js` | planning, calculs, terrain, graphiques |
+| `stats.js` | agenda, calculs, terrain, graphiques |
 | `notifs.js`, `sw.js` | notifications ; `sw.js` sert seulement sur le site |
 | `app.js` | écrans de l'entraîneur et du joueur |
 | `supabase.sql` | base de données et règles d'accès |
+| `supabase/functions/calendar/` | lien iCal de l'agenda, installé à part dans Supabase |
 | `matchs.*` | stats de match, gardées sur l'appareil |
 | `android/` | application Android, qui embarque les fichiers ci-dessus |
 | `BasketPerf-Tracker.apk` | application à installer, téléchargée depuis le site |

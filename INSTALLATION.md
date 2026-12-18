@@ -55,6 +55,20 @@ Si l'application avertit que les inscriptions sont encore ouvertes, reviens à l
 3. L'entraîneur regarde la vidéo et envoie un commentaire audio, que le joueur peut écouter.
 4. Sur son téléphone, chacun ouvre **Compte > Activer les notifications**. Si elles n'arrivent pas quand l'application est fermée, retire BasketPerf de l'économie de batterie dans les réglages Android.
 
+## 8. Relier Google Agenda (facultatif)
+
+Le lien iCal passe par une petite fonction Supabase, à installer une seule fois.
+
+1. Dans Supabase, ouvre **Edge Functions**, puis **Deploy a new function > Via Editor**.
+2. Nomme-la exactement `calendar`. Remplace tout le code proposé par le contenu de `supabase/functions/calendar/index.ts`, puis clique sur **Deploy function**.
+3. Dans les réglages de la fonction, désactive la vérification du JWT (**Verify JWT** ou **Enforce JWT verification**), puis enregistre. Google Agenda ne peut pas se connecter : c'est le lien secret qui protège les séances.
+4. Dans BasketPerf, ouvre **Compte > Google Agenda > Afficher le lien**. Le message « Le lien marche » doit apparaître.
+5. Sur un ordinateur, dans Google Agenda : à côté de **Autres agendas**, clique sur **+**, puis **À partir de l'URL**. Colle le lien, puis **Ajouter l'agenda**. Il apparaît aussi dans l'application Google Agenda du téléphone.
+
+Le joueur et l'entraîneur ont le même lien ; chacun l'ajoute s'il veut. Quiconque a ce lien voit les séances : s'il a circulé, touche **Créer un nouveau lien**, puis remplace l'ancien dans Google Agenda.
+
+Google relit l'agenda quelques fois par jour seulement : un changement fait dans BasketPerf peut mettre plusieurs heures à y apparaître.
+
 ## Limites de l'offre gratuite (vérifiées en décembre 2026)
 
 - 1 Go de fichiers en tout et 50 Mo par vidéo. Une minute filmée dans BasketPerf pèse environ 17 Mo. L'entraîneur peut supprimer les anciennes vidéos dans **Compte** : les résultats restent. Les vidéos de démonstration comptent aussi dans cette place, pas les liens YouTube.
